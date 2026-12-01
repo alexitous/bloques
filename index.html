@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d1d1d" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 fill=%22%23866043%22/%3E%3Crect width=%2216%22 height=%225%22 fill=%22%236aa83a%22/%3E%3C/svg%3E" />
+  <title>Bloques — un Minecraft en el navegador</title>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="water-tint"></div>
+  <div id="crosshair"></div>
+  <div id="debug"></div>
+  <div id="toast"></div>
+  <div id="hotbar"></div>
+
+  <div id="touch-ui">
+    <div id="touch-zone"></div>
+    <div id="joy"><div id="knob"></div></div>
+    <div class="tbtn" id="t-jump">⤒</div>
+    <div class="tbtn" id="t-down">⤓</div>
+    <div class="tbtn small" id="t-fly">✈</div>
+    <div class="tbtn small" id="t-inv">▦</div>
+    <div class="tbtn small" id="t-pause">❚❚</div>
+  </div>
+
+  <div id="inventory" class="panel hidden">
+    <h2>Bloques</h2>
+    <p class="hint">Elige un bloque para la casilla seleccionada</p>
+    <div id="inv-grid"></div>
+    <button id="inv-close">Listo</button>
+  </div>
+
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>BLOQUES</h1>
+      <p class="sub">Un Minecraft hecho con three.js</p>
+      <button id="play">Jugar</button>
+      <div id="settings">
+        <label>Distancia de visión <span id="rd-val"></span><input id="rd" type="range" min="2" max="14" step="1" /></label>
+        <label>Sensibilidad <span id="sens-val"></span><input id="sens" type="range" min="0.3" max="3" step="0.1" /></label>
+        <label class="row"><input id="sound" type="checkbox" checked /> Sonido</label>
+      </div>
+      <div class="row-btns">
+        <button id="new-world" class="secondary">Nuevo mundo</button>
+      </div>
+      <div id="help" class="help"></div>
+      <p class="tiny" id="build"></p>
+    </div>
+  </div>
+  <div id="loading" class="overlay"><div class="panel"><h1>BLOQUES</h1><p>Generando mundo…</p></div></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

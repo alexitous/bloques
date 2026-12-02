@@ -33,7 +33,7 @@ async function open(viewport, touch, extra = '') {
   const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 1 });
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(`${URL0}?capture&seed=${SEED}&rd=${process.env.RD || 5}${extra}`, { waitUntil: 'load', timeout: 90000 });
+  await page.goto(`${URL0}?capture&seed=${SEED}&rd=${process.env.RD || 5}${extra.includes('mode=') ? '' : '&mode=creative'}${extra}`, { waitUntil: 'load', timeout: 90000 });
   await page.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
   return page;
 }
@@ -70,7 +70,7 @@ if (s.target) {
   }, t);
   check('rompe bloque', r.after === 0 || r.after === 9, JSON.stringify(r));
   await shot(page, '3_roto');
-  const r2 = await ev(page, () => { lab.select(7); lab.step(1 / 30, 2); const t = lab.state().target; lab.placeBlock(); lab.step(1 / 30, 2); return { t, b: t && lab.world.getBlock(t.x + t.nx, t.y + t.ny, t.z + t.nz) }; });
+  const r2 = await ev(page, () => { lab.select(7); lab.setSlot(7, 11); lab.step(1 / 30, 2); const t = lab.state().target; lab.use(); lab.step(1 / 30, 2); return { t, b: t && lab.world.getBlock(t.x + t.nx, t.y + t.ny, t.z + t.nz) }; });
   check('pone bloque', r2.b === 11, JSON.stringify(r2));
 }
 // construir una pequeña torre de ladrillo para la foto

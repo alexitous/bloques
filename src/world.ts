@@ -1,5 +1,5 @@
 // Mundo por chunks de 16x16x128, generación procedural determinista y registro de cambios del jugador.
-import { B, KIND, Kind } from './blocks';
+import { B, EMIT, KIND, Kind } from './blocks';
 import { Simplex, hash2, hash3, smoothstep } from './noise';
 
 export const CS = 16;
@@ -19,6 +19,10 @@ export class World {
   chunks = new Map<string, Chunk>();
   edits = new Map<string, Map<number, number>>();
   dirty = new Set<string>();
+  /** fuentes de luz por chunk (índices cidx) */
+  emitters = new Map<string, Set<number>>();
+  /** orientación de bloques con frente: "x,y,z" -> cara (0..5) */
+  facing = new Map<string, number>();
   private nCont: Simplex; private nDet: Simplex; private nRidge: Simplex; private nTemp: Simplex;
   private nForest: Simplex; private nCaveA: Simplex; private nCaveB: Simplex; private nCheese: Simplex;
 
@@ -93,17 +97,54 @@ export class World {
     const ch = this.chunks.get(k);
     if (!ch) return false;
     const lx = x & 15, lz = z & 15, i = cidx(lx, y, lz);
-    if (ch.data[i] === id) return false;
+    const old = ch.data[i];
+    if (old === id) return false;
     ch.data[i] = id;
     let e = this.edits.get(k);
     if (!e) { e = new Map(); this.edits.set(k, e); }
     e.set(i, id);
+    if (EMIT[old] || EMIT[id]) {
+      let s = this.emitters.get(k);
+      if (!s) { s = new Set(); this.emitters.set(k, s); }
+      if (EMIT[id]) s.add(i); else s.delete(i);
+    }
     this.dirty.add(k);
-    if (lx === 0) this.dirty.add(ckey(cx - 1, cz));
-    if (lx === 15) this.dirty.add(ckey(cx + 1, cz));
-    if (lz === 0) this.dirty.add(ckey(cx, cz - 1));
-    if (lz === 15) this.dirty.add(ckey(cx, cz + 1));
+    // con luces cerca, el cambio afecta a los chunks vecinos que estén a menos de 15 bloques
+    const lit = EMIT[old] || EMIT[id] || this.lightSources(cx, cz).length > 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const ex = dx < 0 ? lx + 1 : dx > 0 ? 16 - lx : 0, ez = dz < 0 ? lz + 1 : dz > 0 ? 16 - lz : 0;
+      const touching = (dx === 0 || ex === 1) && (dz === 0 || ez === 1);
+      if (touching || (lit && Math.max(ex, ez) <= 15)) this.dirty.add(ckey(cx + dx, cz + dz));
+    }
     return true;
+  }
+
+  /** Fuentes de luz en el chunk y sus 8 vecinos: [x, y, z, nivel, ...] en coordenadas de mundo. */
+  lightSources(cx: number, cz: number): number[] {
+    const out: number[] = [];
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const s = this.emitters.get(ckey(cx + dx, cz + dz));
+      const ch = this.chunks.get(ckey(cx + dx, cz + dz));
+      if (!s || !ch) continue;
+      for (const i of s) {
+        const id = ch.data[i];
+        if (!EMIT[id]) continue;
+        out.push((cx + dx) * CS + (i & 15), i >> 8, (cz + dz) * CS + ((i >> 4) & 15), EMIT[id]);
+      }
+    }
+    return out;
+  }
+
+  /** Luz de bloque aproximada (0..15) para entidades: distancia Manhattan a la antorcha más cercana. */
+  blockLightAt(x: number, y: number, z: number): number {
+    const s = this.lightSources(Math.floor(x) >> 4, Math.floor(z) >> 4);
+    let best = 0;
+    for (let i = 0; i < s.length; i += 4) {
+      const d = Math.abs(s[i] + 0.5 - x) + Math.abs(s[i + 1] + 0.5 - y) + Math.abs(s[i + 2] + 0.5 - z);
+      best = Math.max(best, s[i + 3] - d);
+    }
+    return Math.max(0, Math.min(15, best));
   }
 
   exportEdits(): Record<string, number[]> {
@@ -131,7 +172,10 @@ export class World {
       const wx = x0 + lx, wz = z0 + lz;
       const h = hs[lz * CS + lx], biome = bs[lz * CS + lx];
       let top: number = B.GRASS, sub: number = B.DIRT;
-      if (biome === Biome.Ocean) { top = sub = h < SEA - 5 ? (hash2(wx >> 2, wz >> 2, seed) < 0.4 ? B.GRAVEL : B.DIRT) : B.SAND; }
+      if (biome === Biome.Ocean) {
+        top = sub = h < SEA - 5 ? (hash2(wx >> 2, wz >> 2, seed) < 0.4 ? B.GRAVEL : B.DIRT) : B.SAND;
+        if (h < SEA - 1 && hash2(wx >> 2, wz >> 2, seed + 21) < 0.18) top = B.CLAY;
+      }
       else if (biome === Biome.Desert) { top = sub = B.SAND; }
       else if (biome === Biome.Mountain) { top = sub = B.STONE; if (hash2(wx, wz, seed + 9) < 0.35) top = B.GRASS; }
       else if (biome === Biome.Snow) { top = B.SNOW; sub = B.STONE; }
@@ -206,7 +250,11 @@ export class World {
     }
 
     const e = this.edits.get(ckey(cx, cz));
-    if (e) for (const [i, id] of e) d[i] = id;
+    this.emitters.delete(ckey(cx, cz));
+    if (e) for (const [i, id] of e) {
+      d[i] = id;
+      if (EMIT[id]) { let s = this.emitters.get(ckey(cx, cz)); if (!s) { s = new Set(); this.emitters.set(ckey(cx, cz), s); } s.add(i); }
+    }
     this.chunks.set(ckey(cx, cz), ch);
     return ch;
   }

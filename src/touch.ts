@@ -1,17 +1,19 @@
 // Controles táctiles: joystick a la izquierda, arrastrar para mirar a la derecha,
-// toque corto = poner bloque, mantener = romper.
+// toque corto = usar / poner, mantener = romper o atacar.
 export class TouchControls {
   mx = 0; my = 0;          // joystick (-1..1), my>0 = adelante
   lookX = 0; lookY = 0;    // píxeles acumulados (los consume el bucle)
   jump = false; down = false;
   onTap: () => void = () => {};
-  onHold: () => void = () => {};
+  onHoldStart: () => void = () => {};
+  onHoldEnd: () => void = () => {};
+  holding = false;
 
   private joyId: number | null = null;
   private joyX = 0; private joyY = 0;
   private lookId: number | null = null;
-  private lastX = 0; private lastY = 0; private moved = 0; private t0 = 0; private holding = false;
-  private holdTimer = 0; private repeatTimer = 0;
+  private lastX = 0; private lastY = 0; private moved = 0; private t0 = 0;
+  private holdTimer = 0;
 
   constructor(zone: HTMLElement, private base: HTMLElement, private knob: HTMLElement) {
     zone.addEventListener('touchstart', (e) => this.start(e), { passive: false });
@@ -32,11 +34,8 @@ export class TouchControls {
         this.lookId = t.identifier; this.lastX = t.clientX; this.lastY = t.clientY;
         this.moved = 0; this.t0 = performance.now(); this.holding = false;
         this.holdTimer = window.setTimeout(() => {
-          if (this.moved < 14) {
-            this.holding = true; this.onHold();
-            this.repeatTimer = window.setInterval(() => this.onHold(), 260);
-          }
-        }, 330);
+          if (this.moved < 14) { this.holding = true; this.onHoldStart(); }
+        }, 300);
       }
     }
   }
@@ -65,9 +64,9 @@ export class TouchControls {
         this.joyId = null; this.mx = this.my = 0; this.base.style.display = 'none';
       } else if (t.identifier === this.lookId) {
         this.lookId = null;
-        clearTimeout(this.holdTimer); clearInterval(this.repeatTimer);
-        if (!this.holding && this.moved < 14 && performance.now() - this.t0 < 330) this.onTap();
-        this.holding = false;
+        clearTimeout(this.holdTimer);
+        if (!this.holding && this.moved < 14 && performance.now() - this.t0 < 300) this.onTap();
+        if (this.holding) { this.holding = false; this.onHoldEnd(); }
       }
     }
   }

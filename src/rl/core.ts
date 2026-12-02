@@ -55,10 +55,18 @@ export class AgentBody {
   }
 
   near = false;
+  /** mesas que ha puesto el agente (para no rastrear el mundo entero) */
+  tables: number[][] = [];
+  /** ¿Hay una mesa a 6 bloques o menos? (un poco más que el alcance del jugador, 4,5) */
   tableNear(): boolean {
     const p = this.player.p, w = this.world;
     for (let dy = -1; dy <= 2; dy++) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++)
       if (w.getBlock(p[0] + dx, p[1] + dy, p[2] + dz) === B.CRAFTING_TABLE) return true;
+    this.tables = this.tables.filter((t) => w.getBlock(t[0], t[1], t[2]) === B.CRAFTING_TABLE);
+    for (const t of this.tables) {
+      const dx = t[0] + 0.5 - p[0], dy = t[1] + 0.5 - (p[1] + 0.9), dz = t[2] + 0.5 - p[2];
+      if (dx * dx + dy * dy + dz * dz <= 36) return true;
+    }
     return false;
   }
 
@@ -141,7 +149,7 @@ export class AgentBody {
     const x = t.x + t.nx, y = t.y + t.ny, z = t.z + t.nz;
     const cur = this.world.getBlock(x, y, z);
     if (SOLID[cur] || cur === B.WATER || this.player.overlaps(x, y, z)) return;
-    if (this.hooks.placeBlock(x, y, z, B.CRAFTING_TABLE)) this.inv.remove(B.CRAFTING_TABLE, 1);
+    if (this.hooks.placeBlock(x, y, z, B.CRAFTING_TABLE)) { this.inv.remove(B.CRAFTING_TABLE, 1); this.tables.push([x, y, z]); }
     this.updateTarget();
   }
 
@@ -180,7 +188,9 @@ export class AgentBody {
       out[0] = fwd / d; out[1] = right / d; out[2] = Math.max(-1, Math.min(1, dy / 8)); out[3] = Math.min(1, d / 24);
     };
     write(this.compass[0], this.nearest([B.LOG], 20, 6));
-    write(this.compass[1], this.nearest([B.STONE, B.COBBLE], 10, 8));
+    // con la roca ya conseguida, la segunda brújula apunta a la mesa de trabajo (hay que volver a ella)
+    const back = this.inv.count(B.COBBLE) >= 3 && (this.inv.count(I.WOOD_PICK) > 0 || this.inv.count(I.STONE_PICK) > 0);
+    write(this.compass[1], back ? this.nearest([B.CRAFTING_TABLE], 20, 12) : this.nearest([B.STONE, B.COBBLE], 10, 8));
   }
 
   /** Rellena la observación: rejilla (categorías) y extras. */

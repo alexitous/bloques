@@ -26,6 +26,6 @@ for (let e = 0; e < n; e++) {
   const s = env.bestStage();
   for (let k = 0; k <= s; k++) reach[k]++;
   lens.push(env.t);
-  process.stdout.write(`ep ${e}: etapa ${s} en ${env.t} pasos\n`);
+  process.stdout.write(`ep ${e}: etapa ${s} en ${env.t} pasos inv=${JSON.stringify([...env.inv.m].filter((kv) => kv[1]))} mesa=${env.body.compass[1][3].toFixed(2)} y=${env.player.p[1].toFixed(0)}\n`);
 }
 console.log(JSON.stringify({ n, reach: reach.slice(1).map((r) => +(r / n).toFixed(2)), meanLen: Math.round(lens.reduce((a, b) => a + b, 0) / n), sec: Math.round((performance.now() - t0) / 1000) }));

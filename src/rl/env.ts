@@ -20,7 +20,8 @@ export class Env {
   private phi = 0;
   private prog = new Map<string, number>();
   private lastPhase = 0;
-  private phase() { return this.inv.count(I.WOOD_PICK) || this.inv.count(I.STONE_PICK) ? 2 : this.logs < 3 ? 0 : 1; }
+  private dug = 0;
+  private phase() { const pick = this.inv.count(I.WOOD_PICK) || this.inv.count(I.STONE_PICK); return pick ? (this.inv.count(B.COBBLE) >= 3 ? 3 : 2) : this.logs < 3 ? 0 : 1; }
   constructor(private rnd: () => number = Math.random) {}
 
   private ensureChunks(r = 2) {
@@ -57,7 +58,7 @@ export class Env {
       if (this.body.compass[0][3] === 0 && tries < 20) continue;   // sin árbol cerca: otro sitio
       break;
     }
-    this.t = 0; this.stage = 0; this.logs = 0; this.cobble = 0; this.ret = 0; this.prog.clear();
+    this.t = 0; this.stage = 0; this.logs = 0; this.cobble = 0; this.ret = 0; this.prog.clear(); this.dug = 0;
     this.body.updateTarget();
     this.phi = this.potential(); this.lastPhase = this.phase();
   }
@@ -80,11 +81,11 @@ export class Env {
     if (a === 10 && m && tg) {
       const hasPick = inv.count(I.WOOD_PICK) + inv.count(I.STONE_PICK) > 0;
       const soft = tg.id === B.DIRT || tg.id === B.GRASS || tg.id === B.SAND || tg.id === B.GRAVEL;
-      const digDown = soft && hasPick && this.cobble < 3 && tg.y < this.player.p[1] - 0.01 && this.body.compass[1][2] < 0;
+      const digDown = soft && this.dug < 6 && hasPick && this.cobble < 3 && tg.y < this.player.p[1] - 0.01 && this.body.compass[1][2] < 0;
       const useful = tg.id === B.LOG ? this.logs < 3 : (tg.id === B.STONE || tg.id === B.COBBLE) ? hasPick && this.cobble < 3 : digDown;
       if (useful) {
         const k = `${m.x},${m.y},${m.z}`, prev = this.prog.get(k) ?? 0;
-        if (m.prog > prev) { r += 0.3 * (Math.min(1, m.prog) - prev); this.prog.set(k, Math.min(1, m.prog)); }
+        if (m.prog > prev) { r += 0.3 * (Math.min(1, m.prog) - prev); this.prog.set(k, Math.min(1, m.prog)); if (soft && !prev) this.dug++; }
       }
     }
     const gotLog = inv.count(B.LOG) - before.log, gotCob = inv.count(B.COBBLE) - before.cob;
@@ -99,6 +100,7 @@ export class Env {
     ach(5, inv.count(I.WOOD_PICK) > 0, 2);
     ach(6, this.cobble > 0, 0);
     ach(7, inv.count(I.STONE_PICK) > 0, 5);
+    if (this.phase() !== this.lastPhase) this.body.scan(true);
     const phi = this.potential(), ph = this.phase();
     if (ph === this.lastPhase) r += 0.997 * phi - this.phi;   // al cambiar de objetivo no se cobra/castiga el salto
     this.phi = phi; this.lastPhase = ph;

@@ -16,11 +16,14 @@ import { InventoryUI } from './ui';
 import { Sfx } from './sfx';
 import { TouchControls } from './touch';
 import { Simplex } from './noise';
+import { AIDriver } from './rl/driver';
+import { Policy } from './rl/policy';
 
 declare const __BUILD__: string;
 
 const qs = new URLSearchParams(location.search);
 const CAPTURE = qs.has('capture');
+const AI = qs.has('ia');
 const TOUCH = qs.has('touch') || (!qs.has('desktop') && matchMedia('(pointer: coarse)').matches);
 const SAVE_KEY = 'bloques-save-v1';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -48,11 +51,11 @@ function loadSave(): Save | null {
     return s.v === 2 ? s : null;
   } catch { return null; }
 }
-let save = loadSave();
+let save = AI ? null : loadSave();
 let seed = save?.seed ?? Math.floor(Math.random() * 2 ** 31);
 if (qs.has('seed')) { const s = Number(qs.get('seed')); if (save && save.seed !== s) save = null; seed = s; }
-let mode: Mode = (qs.get('mode') as Mode) || save?.mode || 'survival';
-let difficulty: Difficulty = save?.difficulty || 'normal';
+let mode: Mode = AI ? 'survival' : (qs.get('mode') as Mode) || save?.mode || 'survival';
+let difficulty: Difficulty = AI ? 'peaceful' : save?.difficulty || 'normal';
 const survival = () => mode === 'survival';
 const world = new World(seed);
 world.importEdits(save?.edits);
@@ -170,7 +173,7 @@ function updateChunks(budgetMs: number) {
     if ((cx - pcx) ** 2 + (cz - pcz) ** 2 > (R + 2) ** 2) dropMesh(k);
   }
   if (world.chunks.size > offsets.length * 1.5) {
-    for (const [k, ch] of world.chunks) if ((ch.cx - pcx) ** 2 + (ch.cz - pcz) ** 2 > (R + 4) ** 2 && !chunkMeshes.has(k)) world.chunks.delete(k);
+    for (const [k, ch] of world.chunks) if ((ch.cx - pcx) ** 2 + (ch.cz - pcz) ** 2 > (R + 4) ** 2 && !chunkMeshes.has(k)) { world.chunks.delete(k); world.forget(); }
   }
   const t0 = performance.now();
   for (const [dx, dz] of offsets) {
@@ -192,11 +195,11 @@ const stats = new Stats();
 if (save?.stats) Object.assign(stats, save.stats);
 let spawnPoint: number[] = save?.spawn ?? [];
 function findSpawn(): number[] {
-  for (let r = 0; r < 400; r += 8) {
+  for (let r = 0; r < (AI ? 2000 : 400); r += AI && r > 360 ? 40 : 8) {
     for (let a = 0; a < 8; a++) {
       const x = Math.round(Math.cos(a * Math.PI / 4) * r), z = Math.round(Math.sin(a * Math.PI / 4) * r);
       const c = world.column(x, z);
-      if (c.h > SEA + 1 && c.h < 80) {
+      if (c.h > SEA + 1 && c.h < 80 && (!AI || c.biome === 5 || r > 360)) {
         if (!world.chunks.has(ckey(x >> 4, z >> 4))) world.generate(x >> 4, z >> 4);
         const top = world.getBlock(x, c.h, z);
         if (world.surface(x, z) === c.h && (top === B.GRASS || top === B.SAND)) return [x + 0.5, c.h, z + 0.5];
@@ -676,6 +679,7 @@ function die() {
   $('death-msg').textContent = deathMsg || 'Tus objetos se han quedado donde caíste.';
   $('death').classList.remove('hidden');
   dirtySave = true;
+  if (AI) setTimeout(respawn, 2500);
 }
 function respawn() {
   stats.reset(); dead = false; eating = null; mining = null;
@@ -714,7 +718,7 @@ function resume() {
   if (dead) return;
   started = true;
   $('menu').classList.add('hidden');
-  if (TOUCH || CAPTURE) { paused = false; return; }
+  if (TOUCH || CAPTURE || AI) { paused = false; return; }
   canvas.requestPointerLock?.()?.catch?.(() => {});
 }
 document.addEventListener('pointerlockchange', () => {
@@ -767,6 +771,7 @@ addEventListener('keydown', (e) => {
     if (ui.open) closeUI(); else if (!paused && !dead) openUI(survival() ? 'player' : 'creative');
     return;
   }
+  if (AI && e.code === 'Escape' && !paused) { showMenu(); return; }
   if (paused || ui.open || dead) return;
   if (!e.repeat) {
     if (e.code === 'Space' && !survival()) { const t = performance.now(); if (t - lastSpace < 280) { player.flying = !player.flying; player.v[1] = 0; } lastSpace = t; }
@@ -814,7 +819,7 @@ TouchControls.tap($('t-inv'), () => (ui.open ? closeUI() : openUI(survival() ? '
 TouchControls.tap($('t-pause'), () => { if (ui.open) ui.hide(); showMenu(); });
 
 // ---------- guardado periódico ----------
-let saveDisabled = false;
+let saveDisabled = AI;
 function persist() {
   if (CAPTURE || saveDisabled) return;
   const cont: Record<string, { type: string; data: unknown }> = {};
@@ -831,6 +836,41 @@ function persist() {
 setInterval(() => { if (dirtySave || !paused) persist(); }, 5000);
 addEventListener('beforeunload', persist);
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+
+// ---------- modo IA ----------
+let ai: AIDriver | null = null;
+let camYaw = player.yaw, camPitch = player.pitch;
+async function startAI() {
+  try {
+    const pol = await Policy.load('./agent.json');
+    inv.clear(); renderHotbar(true);
+    player.pitch = 0; camPitch = 0; camYaw = player.yaw;
+    const ainv = {
+      count: (id: number) => inv.count(id),
+      add: (id: number, n: number) => { inv.add(mk(id, n)); sfx.play('pop'); },
+      remove: (id: number, n: number) => {
+        for (let i = 0; i < 36 && n > 0; i++) { const s = inv.slots[i]; if (s && s.id === id) { const k = Math.min(n, s.n); inv.take(i, k); n -= k; } }
+      },
+    };
+    const hooks = {
+      breakBlock: (x: number, y: number, z: number) => {
+        const id = world.getBlock(x, y, z);
+        removeBlockAt(x, y, z, id, false); burst(id, x, y, z); sfx.play('break'); swing = 1;
+      },
+      placeBlock: (x: number, y: number, z: number, id: number) => {
+        if (!world.setBlock(x, y, z, id)) return false;
+        world.facing.set(posKey(x, y, z), facingToPlayer()); sfx.play('place'); swing = 1;
+        return true;
+      },
+    };
+    ai = new AIDriver(pol, world, player, ainv, hooks, $('ai-panel'));
+    $('ai-panel').classList.remove('hidden');
+    document.body.classList.add('ai');
+    resume();
+  } catch (e) { console.warn(e); showToast('No se pudo cargar la IA'); }
+}
+$('ai-btn').textContent = AI ? 'Salir del modo IA' : '🤖 Ver jugar a la IA';
+$('ai-btn').addEventListener('click', () => { persist(); location.href = location.pathname + (AI ? '' : '?ia'); });
 
 // ---------- bucle ----------
 let fps = 0, fpsAcc = 0, fpsN = 0, elapsed = 0, lastStep = 0, lastJumps = 0, uiRefresh = 0;
@@ -876,7 +916,14 @@ function tick(dt: number) {
   const pcx = Math.floor(player.p[0] / CS), pcz = Math.floor(player.p[2] / CS);
   if (world.chunks.has(ckey(pcx, pcz)) && !dead) {
     const ox = player.p[0], oz = player.p[2];
-    player.update(dt, inp, world);
+    if (ai) {
+      if (active && ai.update(dt)) {
+        const tg = ai.body.target, tool = tg ? ai.body.bestTool(tg.id) : 0;
+        if (ai.last === 10) { if (swing < 0.35) swing = 1; mineFx -= 0.15; if (mineFx <= 0 && tg) { mineFx = 0.3; sfx.play('hit', 0.8); burst(tg.id, tg.x, tg.y, tg.z, 2); } }
+        const ti = tool ? inv.slots.findIndex((s) => s?.id === tool) : -1;
+        if (ti >= 0 && ti < 9) sel = ti;
+      }
+    } else player.update(dt, inp, world);
     if (player.p[1] < -40) { if (survival()) { deathMsg = 'Caíste al vacío.'; hurtPlayer(1000); } else placeOnGround(player.p[0], player.p[2]); }
     if (survival()) {
       const moved = Math.hypot(player.p[0] - ox, player.p[2] - oz);
@@ -895,7 +942,11 @@ function tick(dt: number) {
   hurtFlash = Math.max(0, hurtFlash - dt);
   $('hurt-tint').style.opacity = String(Math.min(1, hurtFlash * 3));
   camera.position.set(player.p[0], player.p[1] + EYE - (player.sneaking ? 0.12 : 0), player.p[2]);
-  camera.rotation.set(player.pitch, player.yaw, shake);
+  if (ai) {
+    let dy = player.yaw - camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    camYaw += dy * Math.min(1, dt * 9); camPitch += (player.pitch - camPitch) * Math.min(1, dt * 9);
+  } else { camYaw = player.yaw; camPitch = player.pitch; }
+  camera.rotation.set(camPitch, camYaw, shake);
   const fovT = player.sprinting ? 84 : 75;
   if (Math.abs(camera.fov - fovT) > 0.1) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
   camera.updateMatrixWorld();
@@ -908,6 +959,7 @@ function tick(dt: number) {
   const mh = mobs.raycast(eye, dir, Math.min(reach(), 3.5));
   targetMob = mh && (!target || mh.t < target.t) ? mh.mob : null;
   if (targetMob) target = null;
+  if (ai) { target = ai.body.target; targetMob = null; }
   if (target) {
     highlight.visible = true;
     const k = KIND[target.id], small = k === Kind.Cross || k === Kind.Torch;
@@ -915,7 +967,11 @@ function tick(dt: number) {
     highlight.position.set(target.x + 0.5, target.y + (small ? 0.35 : 0.5), target.z + 0.5);
   } else highlight.visible = false;
 
-  if (active) {
+  if (ai) {
+    const m = ai.body.mining;
+    crack.visible = !!m;
+    if (m) { crack.position.set(m.x + 0.5, m.y + 0.5, m.z + 0.5); crackTex.offset.x = Math.min(9, Math.floor(m.prog * 10)) / 10; }
+  } else if (active) {
     updateMining(dt);
     if (holdBreak && targetMob && attackCD <= 0) attack(targetMob);
     if ((holdBreak && !survival() && !targetMob) || holdUse) {
@@ -999,6 +1055,7 @@ setTimeout(() => {
   if (CAPTURE) { paused = false; started = true; $('menu').classList.add('hidden'); }
   if (stats.dead) die();
   lab.ready = true;
+  if (AI) startAI();
   requestAnimationFrame((t) => { last = t; loop(t); });
 }, 30);
 

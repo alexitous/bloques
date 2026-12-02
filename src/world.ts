@@ -80,13 +80,21 @@ export class World {
     };
   }
 
+  /** Olvida la caché del último chunk (llamar al borrar o regenerar chunks). */
+  forget() { this.lch = undefined; this.lcx = this.lcz = NaN; }
   getChunk(cx: number, cz: number): Chunk | undefined { return this.chunks.get(ckey(cx, cz)); }
 
+  private lcx = NaN; private lcz = NaN; private lch: Chunk | undefined;
   getBlock(x: number, y: number, z: number): number {
     if (y < 0) return B.BEDROCK;
     if (y >= H) return B.AIR;
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-    const ch = this.chunks.get(ckey(x >> 4, z >> 4));
+    const cx = x >> 4, cz = z >> 4;
+    let ch = this.lch;
+    if (cx !== this.lcx || cz !== this.lcz || !ch) {
+      ch = this.chunks.get(ckey(cx, cz));
+      if (ch) { this.lcx = cx; this.lcz = cz; this.lch = ch; }
+    }
     return ch ? ch.data[cidx(x & 15, y, z & 15)] : B.AIR;
   }
 
@@ -256,6 +264,7 @@ export class World {
       if (EMIT[id]) { let s = this.emitters.get(ckey(cx, cz)); if (!s) { s = new Set(); this.emitters.set(ckey(cx, cz), s); } s.add(i); }
     }
     this.chunks.set(ckey(cx, cz), ch);
+    this.forget();
     return ch;
   }
 

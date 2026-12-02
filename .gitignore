@@ -1,3 +1,6 @@
 node_modules
 dist
 shots
+rl/run*
+rl/worker.mjs
+__pycache__

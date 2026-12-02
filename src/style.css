@@ -96,3 +96,13 @@ body.touch .inv-title, body.touch .inv-sub { font-size: 12px; margin: 0 0 2px; }
 body.touch .inv-close { margin-top: 4px; padding: 3px 10px; }
 @media (max-width: 520px) { #hotbar .slot { width: 36px !important; height: 36px !important; } #hotbar .slot img { width: 26px !important; height: 26px !important; } #hud { width: 340px; } }
 @media (max-height: 450px) { .panel { padding: 10px 16px; } h1 { font-size: 30px; } .help { display: none; } }
+
+/* modo IA */
+#ai-panel { position: fixed; top: 10px; left: 10px; z-index: 6; background: rgba(0,0,0,.55); color: #fff; padding: 10px 14px;
+  border-radius: 6px; font: 14px/1.35 system-ui, sans-serif; min-width: 190px; pointer-events: none; }
+#ai-panel ul { list-style: none; margin: 6px 0 4px; padding: 0; }
+#ai-panel li { opacity: .65; }
+#ai-panel li.ok { opacity: 1; color: #7dff8a; }
+#ai-panel .ai-act { font-size: 18px; font-weight: 700; margin-top: 4px; color: #ffd84a; }
+#ai-panel .tiny { font-size: 11px; opacity: .8; }
+body.ai #touch-zone, body.ai #joy, body.ai #t-jump, body.ai #t-down, body.ai #t-fly, body.ai #t-inv { display: none; }

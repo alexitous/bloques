@@ -63,6 +63,25 @@ En el inventario: clic coge/deja la pila, clic derecho coge la mitad o deja uno,
 
 URL: `?seed=123` fija la semilla, `?rd=8` la distancia de visión, `?mode=creative` fuerza el modo.
 
+## IA que juega (aprendizaje por refuerzo)
+
+En el menú, **🤖 Ver jugar a la IA** abre un mundo nuevo (no toca tu partida) donde una red neuronal controla al jugador. Su objetivo: talar, hacer tablones, palos y mesa, ponerla, fabricar un pico de madera, cavar hasta la piedra y fabricar un pico de piedra. El panel muestra lo que hace y lo que ya ha conseguido.
+
+- **Qué ve:** un cubo de 9×9×6 bloques a su alrededor (simplificado en 8 tipos: aire, tierra, piedra, tronco, hojas, agua, mesa, otros), lo que tiene en la mira, su inventario y dos "brújulas" que apuntan al tronco y a la piedra más cercanos. No ve píxeles.
+- **Qué puede hacer:** 17 acciones: moverse, girar, mirar arriba/abajo, saltar, picar y 6 de fabricar/poner (la fabricación usa las recetas reales del juego).
+- **Cómo aprendió:** PPO (PyTorch, en CPU) con el juego simulado sin gráficos en Node (`src/rl/env.ts`), usando el mismo código de mundo, física, minado y recetas que el juego. Recompensa por cada logro y un pequeño empujón por acercarse al objetivo.
+- En el navegador la red se ejecuta en JS puro (`src/rl/policy.ts`, pesos en `public/agent.json`).
+
+Entrenar de nuevo:
+
+```bash
+python3 -m venv ~/rl-venv && ~/rl-venv/bin/pip install torch numpy --index-url https://download.pytorch.org/whl/cpu
+npx rolldown src/rl/worker.ts --platform node --format esm -o rl/worker.mjs
+~/rl-venv/bin/python rl/train.py --steps 15000000 --out rl/run1      # registro en rl/run1/log.jsonl
+npx rolldown src/rl/eval.ts --platform node --format esm -o rl/eval.mjs && node rl/eval.mjs rl/run1/agent.json 50
+cp rl/run1/agent.json public/agent.json
+```
+
 ## Desarrollo
 
 ```bash

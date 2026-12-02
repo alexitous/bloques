@@ -1,0 +1,215 @@
+// Núcleo compartido del agente de IA: lo que "ve" (observación) y lo que puede hacer (acciones).
+// Lo usan el entorno de entrenamiento (Node, sin gráficos) y el modo IA del juego en el navegador.
+import { B, SOLID } from '../blocks';
+import { I, breakTime, harvestDrops, itemDef } from '../items';
+import { matchRecipe } from '../items';
+import { EYE, raycast, type Hit, type Player } from '../player';
+import { CS, H, cidx, type World } from '../world';
+
+// ---- categorías de bloque que distingue el agente ----
+export const NCAT = 8;
+export const CAT = new Uint8Array(256).fill(7);   // 7 = otro sólido
+CAT[B.AIR] = 0;
+for (const id of [B.TALLGRASS, B.ROSE, B.DANDELION, B.TORCH]) CAT[id] = 0;
+for (const id of [B.GRASS, B.DIRT, B.SAND, B.GRAVEL, B.SNOW, B.CLAY]) CAT[id] = 1;
+for (const id of [B.STONE, B.COBBLE, B.COAL, B.IRON, B.GOLD, B.DIAMOND]) CAT[id] = 2;
+CAT[B.LOG] = 3; CAT[B.LEAVES] = 4; CAT[B.WATER] = 5; CAT[B.CRAFTING_TABLE] = 6;
+
+// ---- rejilla egocéntrica: 9 (derecha) x 9 (delante) x 6 (altura) ----
+export const GR = 4, GW = GR * 2 + 1, GY0 = -2, GY1 = 3, GH = GY1 - GY0 + 1;
+export const GRID = GW * GW * GH;           // 486
+export const ITEMS = [B.LOG, B.PLANKS, I.STICK, B.CRAFTING_TABLE, I.WOOD_PICK, B.COBBLE, I.STONE_PICK] as const;
+
+export const ACTIONS = [
+  'nada', 'avanzar', 'retroceder', 'izquierda', 'derecha', 'girar izq.', 'girar der.', 'mirar arriba', 'mirar abajo',
+  'saltar', 'picar', 'hacer tablones', 'hacer palos', 'hacer mesa', 'poner mesa', 'hacer pico de madera', 'hacer pico de piedra',
+] as const;
+export const NA = ACTIONS.length;            // 17
+// extras: pitch(1) + mira(NCAT+2) + inventario(7) + mesa cerca(1) + suelo/agua(2) + brújulas 2x4 + máscara(NA) + tiempo(1)
+export const NX = 1 + NCAT + 2 + ITEMS.length + 1 + 2 + 8 + NA + 1;
+
+export const YAW_STEP = Math.PI / 6, PITCH_STEP = Math.PI / 6;
+export const STEP_DT = 0.15, SUBSTEPS = 3;
+
+/** Inventario mínimo que necesita el agente (en el navegador se adapta al inventario real). */
+export interface AgentInv { count(id: number): number; add(id: number, n: number): void; remove(id: number, n: number): void }
+export interface AgentHooks {
+  /** romper un bloque (sin soltar objetos; el agente los recoge directamente) */
+  breakBlock(x: number, y: number, z: number): void;
+  placeBlock(x: number, y: number, z: number, id: number): boolean;
+}
+
+export class AgentBody {
+  mining: { x: number; y: number; z: number; prog: number } | null = null;
+  target: Hit | null = null;
+  compass = [new Float32Array(4), new Float32Array(4)];
+  private scanT = 0;
+  constructor(public world: World, public player: Player, public inv: AgentInv, public hooks: AgentHooks) {}
+
+  bestTool(block: number): number {
+    if (block === B.STONE || block === B.COBBLE || block === B.COAL) {
+      if (this.inv.count(I.STONE_PICK)) return I.STONE_PICK;
+      if (this.inv.count(I.WOOD_PICK)) return I.WOOD_PICK;
+    }
+    return 0;
+  }
+
+  near = false;
+  tableNear(): boolean {
+    const p = this.player.p, w = this.world;
+    for (let dy = -1; dy <= 2; dy++) for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++)
+      if (w.getBlock(p[0] + dx, p[1] + dy, p[2] + dz) === B.CRAFTING_TABLE) return true;
+    return false;
+  }
+
+  /** Recetas en forma de rejilla: se comprueban con el mismo buscador de recetas del juego. */
+  private static craftOK(grid: number[], w: number, out: number) { const r = matchRecipe(grid, w); return !!r && r.out[0] === out; }
+  canAct(a: number): boolean {
+    const c = (id: number) => this.inv.count(id);
+    switch (a) {
+      case 11: return c(B.LOG) >= 1;
+      case 12: return c(B.PLANKS) >= 2;
+      case 13: return c(B.PLANKS) >= 4;
+      case 14: return c(B.CRAFTING_TABLE) >= 1 && !!this.target;
+      case 15: return c(B.PLANKS) >= 3 && c(I.STICK) >= 2 && this.near;
+      case 16: return c(B.COBBLE) >= 3 && c(I.STICK) >= 2 && this.near;
+      default: return true;
+    }
+  }
+
+  private craft(a: number) {
+    const P = B.PLANKS, S = I.STICK, C = B.COBBLE, inv = this.inv;
+    const run = (grid: number[], w: number, out: number, n: number, cost: [number, number][]) => {
+      if (!AgentBody.craftOK(grid, w, out)) return;
+      for (const [id, k] of cost) inv.remove(id, k);
+      inv.add(out, n);
+    };
+    if (a === 11) run([B.LOG, 0, 0, 0], 2, P, 4, [[B.LOG, 1]]);
+    if (a === 12) run([P, 0, P, 0], 2, S, 4, [[P, 2]]);
+    if (a === 13) run([P, P, P, P], 2, B.CRAFTING_TABLE, 1, [[P, 4]]);
+    if (a === 15) run([P, P, P, 0, S, 0, 0, S, 0], 3, I.WOOD_PICK, 1, [[P, 3], [S, 2]]);
+    if (a === 16) run([C, C, C, 0, S, 0, 0, S, 0], 3, I.STONE_PICK, 1, [[C, 3], [S, 2]]);
+  }
+
+  /** Aplica una acción durante STEP_DT segundos. */
+  act(a: number) {
+    const pl = this.player;
+    if (!this.canAct(a)) a = 0;
+    const inp = { f: 0, r: 0, jump: false, down: false, sprint: false };
+    if (a === 1) inp.f = 1; else if (a === 2) inp.f = -1; else if (a === 3) inp.r = -1; else if (a === 4) inp.r = 1;
+    else if (a === 5) pl.yaw += YAW_STEP; else if (a === 6) pl.yaw -= YAW_STEP;
+    else if (a === 7) pl.pitch = Math.min(PITCH_STEP * 2, pl.pitch + PITCH_STEP);
+    else if (a === 8) pl.pitch = Math.max(-PITCH_STEP * 3, pl.pitch - PITCH_STEP);
+    else if (a === 9) { inp.f = 1; inp.jump = true; }
+    pl.yaw = ((pl.yaw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    for (let i = 0; i < SUBSTEPS; i++) pl.update(STEP_DT / SUBSTEPS, inp, this.world);
+    pl.landed = 0;
+    this.updateTarget();
+    if (a === 10) this.mine();
+    else if (a >= 11 && a <= 16 && a !== 14) this.craft(a);
+    else if (a === 14) this.placeTable();
+  }
+
+  updateTarget() {
+    const pl = this.player, cp = Math.cos(pl.pitch);
+    const dir = [-Math.sin(pl.yaw) * cp, Math.sin(pl.pitch), -Math.cos(pl.yaw) * cp];
+    this.target = raycast(this.world, [pl.p[0], pl.p[1] + EYE, pl.p[2]], dir, 4.5, (id) => id !== B.WATER);
+    const t = this.target, m = this.mining;
+    this.near = this.tableNear();
+    if (m && (!t || t.x !== m.x || t.y !== m.y || t.z !== m.z)) this.mining = null;
+  }
+
+  private mine() {
+    const t = this.target;
+    if (!t) return;
+    const bt = breakTime(t.id, this.bestTool(t.id));
+    if (bt === Infinity) return;
+    if (!this.mining) this.mining = { x: t.x, y: t.y, z: t.z, prog: 0 };
+    this.mining.prog += bt === 0 ? 1 : STEP_DT / bt;
+    if (this.mining.prog < 1) return;
+    const held = this.bestTool(t.id);
+    for (const [id, n] of harvestDrops(t.id, held)) this.inv.add(id, n);
+    if (held && itemDef(held).durability) { /* el desgaste se ignora: el agente no maneja herramientas rotas */ }
+    this.hooks.breakBlock(t.x, t.y, t.z);
+    this.mining = null;
+    this.updateTarget();
+  }
+
+  private placeTable() {
+    const t = this.target;
+    if (!t) return;
+    const x = t.x + t.nx, y = t.y + t.ny, z = t.z + t.nz;
+    const cur = this.world.getBlock(x, y, z);
+    if (SOLID[cur] || cur === B.WATER || this.player.overlaps(x, y, z)) return;
+    if (this.hooks.placeBlock(x, y, z, B.CRAFTING_TABLE)) this.inv.remove(B.CRAFTING_TABLE, 1);
+    this.updateTarget();
+  }
+
+  /** Busca el bloque más cercano de unos tipos (para las "brújulas" de árbol y piedra). */
+  private nearest(ids: number[], R: number, ry: number): number[] | null {
+    const p = this.player.p, w = this.world;
+    const px = Math.floor(p[0]), py = Math.floor(p[1]), pz = Math.floor(p[2]);
+    const want = new Uint8Array(256);
+    for (const id of ids) want[id] = 1;
+    let best: number[] | null = null, bd = Infinity;
+    const y0 = Math.max(0, py - ry), y1 = Math.min(H - 1, py + ry);
+    for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+      const h2 = dx * dx + dz * dz;
+      if (h2 >= bd) continue;
+      const x = px + dx, z = pz + dz;
+      const ch = w.getChunk(x >> 4, z >> 4);
+      if (!ch) continue;
+      const d = ch.data, base = cidx(x & 15, 0, z & 15), stride = CS * CS;
+      for (let y = y0; y <= y1; y++) {
+        if (!want[d[base + y * stride]]) continue;
+        const dd = h2 + (y - py) * (y - py) * 2;
+        if (dd < bd) { bd = dd; best = [x + 0.5, y + 0.5, z + 0.5]; }
+      }
+    }
+    return best;
+  }
+  scan(force = false) {
+    if (!force && --this.scanT > 0) return;
+    this.scanT = 4;
+    const p = this.player.p;
+    const write = (out: Float32Array, q: number[] | null) => {
+      if (!q) { out.fill(0); return; }
+      const dx = q[0] - p[0], dy = q[1] - (p[1] + 1), dz = q[2] - p[2];
+      const sy = Math.sin(this.player.yaw), cy = Math.cos(this.player.yaw);
+      const fwd = -sy * dx - cy * dz, right = cy * dx - sy * dz, d = Math.hypot(dx, dy, dz) || 1;
+      out[0] = fwd / d; out[1] = right / d; out[2] = Math.max(-1, Math.min(1, dy / 8)); out[3] = Math.min(1, d / 24);
+    };
+    write(this.compass[0], this.nearest([B.LOG], 20, 6));
+    write(this.compass[1], this.nearest([B.STONE, B.COBBLE], 10, 8));
+  }
+
+  /** Rellena la observación: rejilla (categorías) y extras. */
+  observe(grid: Uint8Array, x: Float32Array, timeFrac: number) {
+    const pl = this.player, w = this.world, p = pl.p;
+    const yaw = Math.round(pl.yaw / YAW_STEP) * YAW_STEP;
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    let i = 0;
+    for (let dy = GY0; dy <= GY1; dy++) for (let f = -GR; f <= GR; f++) for (let r = -GR; r <= GR; r++) {
+      const wx = p[0] - sy * f + cy * r, wz = p[2] - cy * f - sy * r;
+      grid[i++] = CAT[w.getBlock(wx, p[1] + 0.01 + dy, wz)];
+    }
+    this.scan();
+    let k = 0;
+    x[k++] = pl.pitch / (Math.PI / 2);
+    const t = this.target;
+    for (let c = 0; c < NCAT; c++) x[k++] = t ? (CAT[t.id] === c ? 1 : 0) : (c === 0 ? 1 : 0);
+    x[k++] = t ? t.t / 4.5 : 1;
+    x[k++] = this.mining ? this.mining.prog : 0;
+    for (const id of ITEMS) x[k++] = Math.min(this.inv.count(id), 8) / 4;
+    x[k++] = this.near ? 1 : 0;
+    x[k++] = pl.onGround ? 1 : 0;
+    x[k++] = pl.inWater ? 1 : 0;
+    for (const c of this.compass) for (let j = 0; j < 4; j++) x[k++] = c[j];
+    for (let a = 0; a < NA; a++) x[k++] = this.canAct(a) ? 1 : 0;
+    x[k++] = timeFrac;
+    if (k !== NX) throw new Error(`NX ${k} != ${NX}`);
+  }
+}
+
+/** Etapas del objetivo (para recompensas y para mostrar el progreso). */
+export const STAGES = ['tronco', 'tablones', 'palos', 'mesa', 'mesa puesta', 'pico de madera', 'roca', 'pico de piedra'] as const;

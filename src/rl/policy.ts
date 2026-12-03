@@ -1,5 +1,5 @@
 // Red del agente (exportada desde rl/train.py) ejecutada en el navegador: sin dependencias.
-import { GRID, NA, NCAT, NX } from './core';
+import { GRID as GRID0, NA as NA0, NCAT as NCAT0, NX as NX0 } from './core';
 
 interface Raw { grid: number; ncat: number; nx: number; na: number; h: number; emb_q: string; emb_s: string; [k: string]: string | number }
 
@@ -12,10 +12,14 @@ export class Policy {
   private xw: Float32Array; private xb: Float32Array; private w1: Float32Array; private b1: Float32Array;
   private pw: Float32Array; private pb: Float32Array;
   private z0: Float32Array; private z1: Float32Array;
-  readonly probs = new Float32Array(NA);
+  readonly probs: Float32Array;
+  readonly grid: number; readonly ncat: number; readonly nx: number; readonly na: number;
 
-  constructor(raw: Raw) {
-    if (raw.grid !== GRID || raw.ncat !== NCAT || raw.nx !== NX || raw.na !== NA) throw new Error('agente incompatible');
+  /** dims: tamaños que espera quien la usa (por defecto, la IA que juega; la constructora pasa los suyos) */
+  constructor(raw: Raw, dims: { grid: number; ncat: number; nx: number; na: number } = { grid: GRID0, ncat: NCAT0, nx: NX0, na: NA0 }) {
+    if (raw.grid !== dims.grid || raw.ncat !== dims.ncat || raw.nx !== dims.nx || raw.na !== dims.na) throw new Error('agente incompatible');
+    this.grid = raw.grid; this.ncat = raw.ncat; this.nx = raw.nx; this.na = raw.na;
+    this.probs = new Float32Array(this.na);
     this.h = raw.h;
     this.embQ = i8(raw.emb_q); this.embS = f32(raw.emb_s);
     this.xw = f32(raw.xin_w as string); this.xb = f32(raw.xin_b as string);
@@ -24,11 +28,13 @@ export class Policy {
     this.z0 = new Float32Array(this.h); this.z1 = new Float32Array(this.h);
   }
 
-  static async load(url: string) { const r = await fetch(url); if (!r.ok) throw new Error(`${r.status}`); return new Policy(await r.json()); }
+  static async load(url: string, dims?: { grid: number; ncat: number; nx: number; na: number }) {
+    const r = await fetch(url); if (!r.ok) throw new Error(`${r.status}`); return new Policy(await r.json(), dims);
+  }
 
   /** Probabilidades de cada acción (las acciones no válidas quedan a 0). */
   forward(grid: Uint8Array, x: Float32Array, mask: (a: number) => boolean): Float32Array {
-    const h = this.h, z0 = this.z0, z1 = this.z1;
+    const h = this.h, z0 = this.z0, z1 = this.z1, NX = this.nx, NCAT = this.ncat, GRID = this.grid, NA = this.na;
     // capa 1: suma de filas de la tabla (una por casilla) + lineal de extras
     for (let j = 0; j < h; j++) { let s = this.xb[j]; const o = j * NX; for (let k = 0; k < NX; k++) s += this.xw[o + k] * x[k]; z0[j] = s; }
     for (let c = 0; c < GRID; c++) {
@@ -51,6 +57,7 @@ export class Policy {
   }
 
   sample(p: Float32Array, rnd = Math.random): number {
+    const NA = this.na;
     let u = rnd(), a = 0;
     for (; a < NA - 1; a++) { u -= p[a]; if (u <= 0) break; }
     return a;

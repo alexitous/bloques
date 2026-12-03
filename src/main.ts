@@ -17,13 +17,16 @@ import { Sfx } from './sfx';
 import { TouchControls } from './touch';
 import { Simplex } from './noise';
 import { AIDriver } from './rl/driver';
+import { BuildDriver, BUILD_DIMS } from './rl/builddriver';
+import { mansion } from './rl/mansion';
 import { Policy } from './rl/policy';
 
 declare const __BUILD__: string;
 
 const qs = new URLSearchParams(location.search);
 const CAPTURE = qs.has('capture');
-const AI = qs.has('ia');
+const MANSION = qs.has('mansion');
+const AI = qs.has('ia') || MANSION;
 const TOUCH = qs.has('touch') || (!qs.has('desktop') && matchMedia('(pointer: coarse)').matches);
 const SAVE_KEY = 'bloques-save-v1';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -54,7 +57,7 @@ function loadSave(): Save | null {
 let save = AI ? null : loadSave();
 let seed = save?.seed ?? Math.floor(Math.random() * 2 ** 31);
 if (qs.has('seed')) { const s = Number(qs.get('seed')); if (save && save.seed !== s) save = null; seed = s; }
-let mode: Mode = AI ? 'survival' : (qs.get('mode') as Mode) || save?.mode || 'survival';
+let mode: Mode = MANSION ? 'creative' : AI ? 'survival' : (qs.get('mode') as Mode) || save?.mode || 'survival';
 let difficulty: Difficulty = AI ? 'peaceful' : save?.difficulty || 'normal';
 const survival = () => mode === 'survival';
 const world = new World(seed);
@@ -199,7 +202,7 @@ function findSpawn(ox = 0, oz = 0): number[] {
     for (let a = 0; a < 8; a++) {
       const x = ox + Math.round(Math.cos(a * Math.PI / 4) * r), z = oz + Math.round(Math.sin(a * Math.PI / 4) * r);
       const c = world.column(x, z);
-      if (c.h > SEA + 1 && c.h < 80 && (!AI || c.biome === 5 || r > 360)) {
+      if (c.h > SEA + 1 && c.h < 80 && (!AI || c.biome === (MANSION ? 1 : 5) || r > 360)) {
         if (!world.chunks.has(ckey(x >> 4, z >> 4))) world.generate(x >> 4, z >> 4);
         const top = world.getBlock(x, c.h, z);
         if (world.surface(x, z) === c.h && (top === B.GRASS || top === B.SAND)) return [x + 0.5, c.h, z + 0.5];
@@ -226,7 +229,7 @@ if (save?.player) {
 
 // ---------- cielo ----------
 const DAY_LEN = 1200;
-let dayTime = save?.time ?? 0.08;
+let dayTime = MANSION ? 0.15 : save?.time ?? 0.08;
 const sunMat = new THREE.MeshBasicMaterial({ map: squareTex('#fff7c2', '#ffe680'), fog: false, transparent: true, depthWrite: false });
 const moonMat = new THREE.MeshBasicMaterial({ map: squareTex('#e8ecf5', '#b9c0d0'), fog: false, transparent: true, depthWrite: false });
 const sun = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), sunMat);
@@ -889,6 +892,54 @@ async function startAI() {
   } catch (e) { console.warn(e); showToast('No se pudo cargar la IA'); }
 }
 $('ai-btn').textContent = AI ? 'Salir del modo IA' : '🤖 Ver jugar a la IA';
+$('build-btn').classList.toggle('hidden', AI);
+$('build-btn').addEventListener('click', () => { persist(); location.href = location.pathname + '?mansion'; });
+
+// ---------- modo mansión: la IA constructora levanta la mansión del plano ----------
+let builder: BuildDriver | null = null;
+let orbitCam = false, orbitA = 0, buildCenter = [0, 0, 0];
+const avatar = (() => {
+  const g = new THREE.Group();
+  const box = (w: number, h: number, d: number, c: number, x: number, y: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: c }));
+    m.position.set(x, y, 0); g.add(m); return m;
+  };
+  box(0.5, 0.5, 0.5, 0xd9a066, 0, 1.55); box(0.5, 0.7, 0.28, 0x2f7fd1, 0, 0.95);
+  box(0.2, 0.7, 0.22, 0xd9a066, -0.35, 0.95); box(0.2, 0.7, 0.22, 0xd9a066, 0.35, 0.95);
+  box(0.22, 0.65, 0.24, 0x3b3b8f, -0.12, 0.3); box(0.22, 0.65, 0.24, 0x3b3b8f, 0.12, 0.3);
+  box(0.52, 0.14, 0.52, 0xffd84a, 0, 1.86);           // casco de obra
+  g.visible = false; scene.add(g); return g;
+})();
+async function startBuild() {
+  try {
+    const pol = await Policy.load('./builder.json', BUILD_DIMS);
+    const bp = mansion();
+    // terreno: se allana una explanada para la obra (la IA solo construye; no cava)
+    const px = Math.floor(player.p[0]), pz = Math.floor(player.p[2]);
+    const g = world.surface(px, pz);
+    const ox = px + 6, oz = pz - Math.floor(bp.sz / 2), oy = g + 1, M = 12;
+    for (let x = ox - M; x < ox + bp.sx + M; x++) for (let z = oz - M; z < oz + bp.sz + M; z++) {
+      const cx = x >> 4, cz = z >> 4;
+      if (!world.chunks.has(ckey(cx, cz))) world.chunks.set(ckey(cx, cz), world.generate(cx, cz));
+      for (let y = g + 1; y < Math.min(H, g + 45); y++) if (world.getBlock(x, y, z) !== B.AIR) world.setBlock(x, y, z, B.AIR);
+      for (let y = g - 4; y < g; y++) if (!SOLID[world.getBlock(x, y, z)] || world.getBlock(x, y, z) === B.WATER) world.setBlock(x, y, z, B.DIRT);
+      world.setBlock(x, g, z, B.GRASS);
+    }
+    player.p = [ox - 3.5, g + 1.01, oz + bp.sz / 2]; player.v = [0, 0, 0];
+    player.yaw = -Math.PI / 2; player.pitch = 0; camYaw = player.yaw; camPitch = 0; player.flying = false;
+    buildCenter = [ox + bp.sx / 2, oy + 8, oz + bp.sz / 2];
+    inv.clear(); renderHotbar(true);
+    builder = new BuildDriver(pol, world, player, bp, ox, oy, oz, {
+      place: (x, y, z, id) => { world.setBlock(x, y, z, id); if (builder && builder.speed <= 4) sfx.play('place', 0.5); swing = 1; },
+      remove: (x, y, z) => { world.setBlock(x, y, z, B.AIR); },
+    }, $('ai-panel'), () => { orbitCam = !orbitCam; });
+    builder.onRescue = () => { if (builder!.body.rescues === 1) showToast('La IA se había quedado atascada: la pongo junto a la obra'); };
+    $('ai-panel').classList.remove('hidden'); $('ai-panel').classList.add('build');
+    document.body.classList.add('ai');
+    showToast('La IA va a construir una mansión de ' + bp.count + ' bloques');
+    resume();
+  } catch (e) { console.warn(e); showToast('No se pudo cargar la IA constructora'); }
+}
 $('ai-btn').addEventListener('click', () => { persist(); location.href = location.pathname + (AI ? '' : '?ia'); });
 
 // ---------- bucle ----------
@@ -913,7 +964,7 @@ function updateMining(dt: number) {
 
 function tick(dt: number) {
   elapsed += dt;
-  if (!paused || CAPTURE) dayTime = (dayTime + dt / DAY_LEN) % 1;
+  if ((!paused || CAPTURE) && !MANSION) dayTime = (dayTime + dt / DAY_LEN) % 1;
   attackCD -= dt;
   if (touch.lookX || touch.lookY) {
     const k = 0.0055 * settings.sens;
@@ -935,7 +986,11 @@ function tick(dt: number) {
   const pcx = Math.floor(player.p[0] / CS), pcz = Math.floor(player.p[2] / CS);
   if (world.chunks.has(ckey(pcx, pcz)) && !dead) {
     const ox = player.p[0], oz = player.p[2];
-    if (ai) {
+    if (builder) {
+      const was = builder.finished;
+      if (active) builder.update(dt);
+      if (!was && builder.finished) { const s = Math.round(builder.steps * 0.15); showToast(`¡Mansión terminada en ${Math.floor(s / 60)} min ${s % 60} s de juego!`); orbitCam = true; }
+    } else if (ai) {
       if (active && ai.update(dt)) {
         const tg = ai.body.target, tool = tg ? ai.body.bestTool(tg.id) : 0;
         if (ai.last === 10) { if (swing < 0.35) swing = 1; mineFx -= 0.15; if (mineFx <= 0 && tg) { mineFx = 0.3; sfx.play('hit', 0.8); burst(tg.id, tg.x, tg.y, tg.z, 2); } }
@@ -963,11 +1018,22 @@ function tick(dt: number) {
   hurtFlash = Math.max(0, hurtFlash - dt);
   $('hurt-tint').style.opacity = String(Math.min(1, hurtFlash * 3));
   camera.position.set(player.p[0], player.p[1] + EYE - (player.sneaking ? 0.12 : 0), player.p[2]);
-  if (ai) {
+  avatar.visible = !!builder && orbitCam;
+  document.body.classList.toggle('orbit', !!builder && orbitCam);
+  if (builder) hand.visible = !orbitCam;
+  if (builder && orbitCam) {
+    // vista exterior: la cámara gira despacio alrededor de la obra
+    orbitA += dt * 0.12;
+    const R = 40;
+    camera.position.set(buildCenter[0] + Math.cos(orbitA) * R, buildCenter[1] + 16, buildCenter[2] + Math.sin(orbitA) * R);
+    camera.lookAt(buildCenter[0], buildCenter[1] - 2, buildCenter[2]);
+    avatar.position.set(player.p[0], player.p[1], player.p[2]); avatar.rotation.y = player.yaw;
+    camYaw = camera.rotation.y; camPitch = camera.rotation.x;
+  } else if (ai || builder) {
     let dy = player.yaw - camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     camYaw += dy * Math.min(1, dt * 9); camPitch += (player.pitch - camPitch) * Math.min(1, dt * 9);
   } else { camYaw = player.yaw; camPitch = player.pitch; }
-  camera.rotation.set(camPitch, camYaw, shake);
+  if (!(builder && orbitCam)) camera.rotation.set(camPitch, camYaw, shake);
   const fovT = player.sprinting ? 84 : 75;
   if (Math.abs(camera.fov - fovT) > 0.1) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 8); camera.updateProjectionMatrix(); }
   camera.updateMatrixWorld();
@@ -1076,7 +1142,7 @@ setTimeout(() => {
   if (CAPTURE) { paused = false; started = true; $('menu').classList.add('hidden'); }
   if (stats.dead) die();
   lab.ready = true;
-  if (AI) startAI();
+  if (MANSION) startBuild(); else if (AI) startAI();
   requestAnimationFrame((t) => { last = t; loop(t); });
 }, 30);
 

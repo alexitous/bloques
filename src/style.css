@@ -105,4 +105,12 @@ body.touch .inv-close { margin-top: 4px; padding: 3px 10px; }
 #ai-panel li.ok { opacity: 1; color: #7dff8a; }
 #ai-panel .ai-act { font-size: 18px; font-weight: 700; margin-top: 4px; color: #ffd84a; }
 #ai-panel .tiny { font-size: 11px; opacity: .8; }
+body.orbit #crosshair, body.orbit #hotbar, body.orbit #hand { display: none; }
+#ai-panel.build { max-width: 300px; }
+#ai-panel .ai-bar { height: 8px; background: rgba(255,255,255,.2); border-radius: 4px; margin: 6px 0 3px; overflow: hidden; }
+#ai-panel .ai-bar i { display: block; height: 100%; background: #7dff8a; }
+#ai-panel .ai-speed { margin-top: 6px; }
+#ai-panel .ai-speed button { pointer-events: auto; width: auto; display: inline-block; min-width: 0; font: inherit; font-size: 12px; padding: 2px 7px; margin: 0 2px; border-radius: 4px;
+  border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.1); color: #fff; cursor: pointer; }
+#ai-panel .ai-speed button.on { background: #ffd84a; color: #000; }
 body.ai #touch-zone, body.ai #joy, body.ai #t-jump, body.ai #t-down, body.ai #t-fly, body.ai #t-inv { display: none; }

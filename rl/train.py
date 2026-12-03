@@ -16,13 +16,24 @@ NSTAGES = 13
 GP = (GRID + 3) // 4 * 4
 REC = GP + 4 * (NX + 3)
 MASK0 = 1 + NCAT + 2 + 7 + 1 + 2 + 8  # posición de la máscara de acciones en los extras
+TASK, WORKER = 'gather', 'worker.mjs'
+
+
+def configure(task):
+    """Tamaños de la tarea: 'gather' (del árbol al pico de hierro) o 'build' (construir la mansión)."""
+    global GRID, NCAT, NX, NA, NSTAGES, GP, REC, TASK, WORKER
+    TASK = task
+    if task == 'build':
+        GRID, NCAT, NX, NA, NSTAGES, WORKER = 968, 7, 35, 13, 10, 'buildworker.mjs'
+    GP = (GRID + 3) // 4 * 4
+    REC = GP + 4 * (NX + 3)
 
 
 class Workers:
     def __init__(self, n_workers, n_envs, seed):
         here = os.path.dirname(os.path.abspath(__file__))
         self.n, self.W = n_envs, n_workers
-        self.procs = [subprocess.Popen(['node', os.path.join(here, 'worker.mjs'), str(n_envs), str(seed + 1000 * i)],
+        self.procs = [subprocess.Popen(['node', os.path.join(here, WORKER), str(n_envs), str(seed + 1000 * i)],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) for i in range(n_workers)]
 
     def _read(self, p):
@@ -67,7 +78,10 @@ class Net(nn.Module):
         z = F.relu(self.emb(grid + self.cell) + self.xin(x))
         z = F.relu(self.h1(z))
         logits = self.pi(z)
-        mask = torch.cat([x[:, MASK0:MASK0 + NA1], x[:, NX - (NA - NA1):]], 1) > 0.5
+        if TASK == 'build':
+            mask = x[:, NX - NA:] > 0.5
+        else:
+            mask = torch.cat([x[:, MASK0:MASK0 + NA1], x[:, NX - (NA - NA1):]], 1) > 0.5
         logits = logits.masked_fill(~mask, -1e9)
         return logits, self.v(z).squeeze(-1)
 
@@ -96,7 +110,9 @@ def main():
     ap.add_argument('--out', default='rl/run')
     ap.add_argument('--resume', default='')
     ap.add_argument('--threads', type=int, default=2)
+    ap.add_argument('--task', default='gather', choices=['gather', 'build'])
     a = ap.parse_args()
+    configure(a.task)
     torch.set_num_threads(a.threads)
     os.makedirs(a.out, exist_ok=True)
     gamma, lam, clip, epochs, nmb = 0.995, 0.95, 0.2, 3, 4

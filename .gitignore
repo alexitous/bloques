@@ -4,3 +4,6 @@ shots
 rl/run*
 rl/worker.mjs
 __pycache__
+rl/build*
+rl/buildworker.mjs
+rl/buildeval.mjs

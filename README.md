@@ -84,6 +84,16 @@ cp rl/run1/agent.json public/agent.json
 
 Resultado actual (200 partidas en mundos nuevos): el 90 % consigue el pico de hierro (madera → mesa → pico de madera → roca → pico de piedra → horno → mena de hierro → fundir → pico de hierro), en unos 2,5 min de juego; el 99 % llega al pico de piedra. La IA puede fabricar si su mesa está a 6 bloques o menos (el jugador llega a 4,5).
 
+## IA constructora: la mansión
+
+En el menú, **🏰 Ver a la IA construir una mansión** allana una explanada en un mundo nuevo y una segunda red neuronal levanta, bloque a bloque, una mansión de unos 5.000 bloques: 25×20, tres plantas con escaleras interiores, ventanas, tejado a cuatro aguas y cuatro torres con almenas (plano en `src/rl/mansion.ts`). Se puede acelerar (x1, x4, x16) y cambiar a una cámara exterior que gira alrededor de la obra.
+
+- **Qué decide la IA:** por dónde andar, adónde mirar, cuándo saltar, cuándo poner un bloque y cuándo subir con andamios (bloques amarillos que desaparecen solos cuando se aleja). Qué bloque va en cada sitio lo dice el plano: la IA no diseña la mansión, la construye.
+- **Reglas:** solo puede poner un bloque del plano que esté a su alcance (4,5 bloques), cerca del centro de su mirada y apoyado en otro bloque o en el suelo. Bloques ilimitados (modo creativo).
+- **Qué ve:** un cubo de 11×11×8 alrededor (aire, suelo, andamio, bloque del plano por poner / sin apoyo / ya puesto) y brújulas hacia lo próximo que se puede construir.
+- **Si se queda atascada** (60 s de juego sin poner nada, p. ej. encerrada en una torre) se la recoloca junto a la obra; el panel muestra cuántas veces ha pasado.
+- Entrenar: `npx rolldown src/rl/buildworker.ts --platform node --format esm -o rl/buildworker.mjs && ~/rl-venv/bin/python rl/train.py --task build --steps 30000000 --out rl/build1`; evaluar: `node rl/buildeval.mjs rl/build1/agent.json 3`.
+
 ## Desarrollo
 
 ```bash

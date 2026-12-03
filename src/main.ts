@@ -458,6 +458,7 @@ const icon = (id: number) => {
 let toastTimer = 0;
 function showToast(t: string) {
   const el = $('toast'); el.textContent = t; el.style.opacity = '1';
+  ((window as any).__toasts ??= []).push(t);   // para las pruebas automáticas
   clearTimeout(toastTimer); toastTimer = window.setTimeout(() => (el.style.opacity = '0'), 1500);
 }
 function slotInner(s: Slot) {

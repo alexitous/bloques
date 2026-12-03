@@ -30,7 +30,8 @@ let shotN = 0;
 for (let t = 0; t < SECS; t += 15) {
   const st = await page.evaluate(() => { lab.step(1 / 30, 450); return { p: lab.player.p.map((v) => +v.toFixed(1)), inv: lab.inv.slots.filter(Boolean).map((s) => `${s.id}x${s.n}`) }; });
   const panel = await page.evaluate(() => document.getElementById('ai-panel').innerText.replace(/\n+/g, ' | '));
-  console.log(`t=${t + 15}s`, JSON.stringify(st), panel);
+  const toasts = await page.evaluate(() => (window.__toasts ?? []).splice(0));
+  console.log(`t=${t + 15}s`, JSON.stringify(st), panel, toasts.length ? 'AVISOS: ' + toasts.join(' / ') : '');
   if ((t / 15) % 2 === 1 || t + 15 >= SECS) await page.screenshot({ path: path.join(OUT, `ai_${++shotN}.png`) });
 }
 console.log(errors.length ? 'ERRORES: ' + errors.slice(0, 5).join(' | ') : 'sin errores');

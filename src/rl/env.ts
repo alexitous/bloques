@@ -82,11 +82,10 @@ export class Env {
     if (!c(I.STONE_PICK) && !c(I.IRON_PICK)) return [c(B.COBBLE) >= 3 ? 3 : 2, pot(cp[1], 0.1)];
     const furnaceExists = c(B.FURNACE) > 0 || this.body.furnaces.length > 0;
     if (!furnaceExists) return [c(B.COBBLE) >= 8 ? 5 : 4, pot(cp[1], 0.05)];
-    let queued = 0;
-    for (const f of this.furnaces.values()) queued += (f.input?.n ?? 0) + (f.output?.n ?? 0);
-    if (c(B.IRON) + c(I.IRON_INGOT) + queued < 3) return [6, pot(cp[2], 0.1)];
-    if (c(I.IRON_INGOT) < 3) return [7, pot(cp[3], 0.1)];
-    return [8, pot(cp[1], 0.1)];
+    if (this.body.ironTotal() < 3) return [6, pot(cp[2], 0.1)];
+    // con las 3: volver al horno a fundir y, con los lingotes, a la mesa (más empuje)
+    if (c(I.IRON_INGOT) < 3) return [7, pot(cp[3], 0.2)];
+    return [8, pot(cp[1], 0.25)];
   }
 
   step(a: number): { r: number; done: boolean } {
@@ -135,7 +134,7 @@ export class Env {
     ach(9, this.body.furnaces.length > 0, 1);
     ach(10, this.iron > 0, 0);
     ach(11, this.ingots > 0, 0);
-    ach(12, c(I.IRON_PICK) > 0, 10);
+    ach(12, c(I.IRON_PICK) > 0, 10 + 5 * (1 - this.t / MAX_STEPS));   // antes = mejor
     if (a === 20 && !(this.stage & (1 << 13))) { this.stage |= 1 << 13; r += 1; }   // primera carga del horno (no es etapa visible)
     const [ph0] = this.potential();
     if (ph0 !== this.lastPhase) this.body.scan(true);

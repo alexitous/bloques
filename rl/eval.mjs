@@ -1622,12 +1622,21 @@ var AgentBody = class AgentBody {
 			case 19: return c(B.FURNACE) >= 1 && !!this.target;
 			case 20: {
 				const f = this.fobj;
-				return !!f && c(B.IRON) >= 1 && (!f.input || f.input.id === B.IRON) && this.fuelFor(f, c(B.IRON)) !== null;
+				return !!f && c(B.IRON) >= 1 && this.ironTotal() >= 3 && (!f.input || f.input.id === B.IRON) && this.fuelFor(f, c(B.IRON)) !== null;
 			}
 			case 21: return !!this.fobj?.output;
 			case 22: return c(I.IRON_INGOT) >= 3 && c(I.STICK) >= 2 && this.near;
 			default: return true;
 		}
+	}
+	/** Hierro reunido: menas y lingotes encima más lo que hay en sus hornos. */
+	ironTotal() {
+		let n = this.inv.count(B.IRON) + this.inv.count(I.IRON_INGOT);
+		for (const t of this.furnaces) {
+			const f = this.hooks.furnace(t[0], t[1], t[2]);
+			if (f) n += (f.input?.id === B.IRON ? f.input.n : 0) + (f.output?.id === I.IRON_INGOT ? f.output.n : 0);
+		}
+		return n;
 	}
 	/** Combustible necesario para fundir n más: [id, unidades] o null si no hay bastante. */
 	fuelFor(f, n) {
@@ -1942,7 +1951,7 @@ var AgentBody = class AgentBody {
 		} else {
 			const furnaceExists = c(B.FURNACE) > 0 || this.furnaces.length > 0;
 			write(this.compass[1], !furnaceExists && c(B.COBBLE) < 8 ? stoneQ() : this.nearestTable());
-			write(this.compass[2], this.nearest([B.IRON], 16, 16));
+			write(this.compass[2], this.ironTotal() < 3 ? this.nearest([B.IRON], 28, 24) : null);
 		}
 		let fq = null, fd = 1e400;
 		for (const t of this.furnaces) {
@@ -2113,11 +2122,9 @@ var Env = class {
 		if (!c(I.WOOD_PICK) && !c(I.STONE_PICK) && !c(I.IRON_PICK)) return this.logs < 3 ? [0, pot(cp[0], .03)] : [1, 0];
 		if (!c(I.STONE_PICK) && !c(I.IRON_PICK)) return [c(B.COBBLE) >= 3 ? 3 : 2, pot(cp[1], .1)];
 		if (!(c(B.FURNACE) > 0 || this.body.furnaces.length > 0)) return [c(B.COBBLE) >= 8 ? 5 : 4, pot(cp[1], .05)];
-		let queued = 0;
-		for (const f of this.furnaces.values()) queued += (f.input?.n ?? 0) + (f.output?.n ?? 0);
-		if (c(B.IRON) + c(I.IRON_INGOT) + queued < 3) return [6, pot(cp[2], .1)];
-		if (c(I.IRON_INGOT) < 3) return [7, pot(cp[3], .1)];
-		return [8, pot(cp[1], .1)];
+		if (this.body.ironTotal() < 3) return [6, pot(cp[2], .1)];
+		if (c(I.IRON_INGOT) < 3) return [7, pot(cp[3], .2)];
+		return [8, pot(cp[1], .25)];
 	}
 	step(a) {
 		const inv = this.inv, c = (id) => inv.count(id);
@@ -2180,7 +2187,7 @@ var Env = class {
 		ach(9, this.body.furnaces.length > 0, 1);
 		ach(10, this.iron > 0, 0);
 		ach(11, this.ingots > 0, 0);
-		ach(12, c(I.IRON_PICK) > 0, 10);
+		ach(12, c(I.IRON_PICK) > 0, 10 + 5 * (1 - this.t / MAX_STEPS));
 		if (a === 20 && !(this.stage & 8192)) {
 			this.stage |= 8192;
 			r += 1;

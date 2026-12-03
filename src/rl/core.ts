@@ -101,11 +101,21 @@ export class AgentBody {
       }
       case 18: return c(B.COBBLE) >= 8 && this.near;
       case 19: return c(B.FURNACE) >= 1 && !!this.target;
-      case 20: { const f = this.fobj; return !!f && c(B.IRON) >= 1 && (!f.input || f.input.id === B.IRON) && this.fuelFor(f, c(B.IRON)) !== null; }
+      case 20: { const f = this.fobj; return !!f && c(B.IRON) >= 1 && this.ironTotal() >= 3 && (!f.input || f.input.id === B.IRON) && this.fuelFor(f, c(B.IRON)) !== null; }
       case 21: return !!this.fobj?.output;
       case 22: return c(I.IRON_INGOT) >= 3 && c(I.STICK) >= 2 && this.near;
       default: return true;
     }
+  }
+
+  /** Hierro reunido: menas y lingotes encima más lo que hay en sus hornos. */
+  ironTotal(): number {
+    let n = this.inv.count(B.IRON) + this.inv.count(I.IRON_INGOT);
+    for (const t of this.furnaces) {
+      const f = this.hooks.furnace(t[0], t[1], t[2]);
+      if (f) n += (f.input?.id === B.IRON ? f.input.n : 0) + (f.output?.id === I.IRON_INGOT ? f.output.n : 0);
+    }
+    return n;
   }
 
   /** Combustible necesario para fundir n más: [id, unidades] o null si no hay bastante. */
@@ -303,7 +313,8 @@ export class AgentBody {
       const furnaceExists = c(B.FURNACE) > 0 || this.furnaces.length > 0;
       // horno: primero 8 de roca y luego a la mesa; con el horno, a la mesa (para el pico de hierro)
       write(this.compass[1], !furnaceExists && c(B.COBBLE) < 8 ? stoneQ() : this.nearestTable());
-      write(this.compass[2], this.nearest([B.IRON], 16, 16));
+      // hierro: solo mientras le falte (más alcance: la mena es escasa)
+      write(this.compass[2], this.ironTotal() < 3 ? this.nearest([B.IRON], 28, 24) : null);
     }
     let fq: number[] | null = null, fd = Infinity;
     for (const t of this.furnaces) {

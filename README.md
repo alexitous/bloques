@@ -84,9 +84,6 @@ cp rl/run1/agent.json public/agent.json
 
 Resultado actual (200 partidas en mundos nuevos): 97 % llega al pico de piedra, en unos 40 s de juego de media. La IA puede fabricar si su mesa está a 6 bloques o menos (el jugador llega a 4,5).
 
-```bash
-```
-
 ## Desarrollo
 
 ```bash

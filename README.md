@@ -82,7 +82,7 @@ npx rolldown src/rl/eval.ts --platform node --format esm -o rl/eval.mjs && node 
 cp rl/run1/agent.json public/agent.json
 ```
 
-Resultado actual (200 partidas en mundos nuevos): el 80 % consigue el pico de hierro (madera → mesa → pico de madera → roca → pico de piedra → horno → mena de hierro → fundir → pico de hierro), en unos 3,5 min de juego; el 99 % llega al pico de piedra. La IA puede fabricar si su mesa está a 6 bloques o menos (el jugador llega a 4,5).
+Resultado actual (200 partidas en mundos nuevos): el 90 % consigue el pico de hierro (madera → mesa → pico de madera → roca → pico de piedra → horno → mena de hierro → fundir → pico de hierro), en unos 2,5 min de juego; el 99 % llega al pico de piedra. La IA puede fabricar si su mesa está a 6 bloques o menos (el jugador llega a 4,5).
 
 ## Desarrollo
 

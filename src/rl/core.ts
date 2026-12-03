@@ -3,7 +3,7 @@
 import { B, SOLID } from '../blocks';
 import { I, breakTime, harvestDrops, itemDef } from '../items';
 import { matchRecipe } from '../items';
-import { EYE, raycast, type Hit, type Player } from '../player';
+import { EYE, JUMP_V, raycast, type Hit, type Player } from '../player';
 import { CS, H, cidx, type World } from '../world';
 
 // ---- categorías de bloque que distingue el agente ----
@@ -23,8 +23,9 @@ export const ITEMS = [B.LOG, B.PLANKS, I.STICK, B.CRAFTING_TABLE, I.WOOD_PICK, B
 export const ACTIONS = [
   'nada', 'avanzar', 'retroceder', 'izquierda', 'derecha', 'girar izq.', 'girar der.', 'mirar arriba', 'mirar abajo',
   'saltar', 'picar', 'hacer tablones', 'hacer palos', 'hacer mesa', 'poner mesa', 'hacer pico de madera', 'hacer pico de piedra',
+  'subir (bloque bajo los pies)',
 ] as const;
-export const NA = ACTIONS.length;            // 17
+export const NA = ACTIONS.length;            // 18
 // extras: pitch(1) + mira(NCAT+2) + inventario(7) + mesa cerca(1) + suelo/agua(2) + brújulas 2x4 + máscara(NA) + tiempo(1)
 export const NX = 1 + NCAT + 2 + ITEMS.length + 1 + 2 + 8 + NA + 1;
 
@@ -81,7 +82,33 @@ export class AgentBody {
       case 14: return c(B.CRAFTING_TABLE) >= 1 && !!this.target;
       case 15: return c(B.PLANKS) >= 3 && c(I.STICK) >= 2 && this.near;
       case 16: return c(B.COBBLE) >= 3 && c(I.STICK) >= 2 && this.near;
+      case 17: {
+        const p = this.player.p;
+        return this.pillarBlock() > 0 && this.player.onGround && !this.player.inWater &&
+          !SOLID[this.world.getBlock(p[0], p[1] + 2.2, p[2])];
+      }
       default: return true;
+    }
+  }
+
+  /** Bloque que usaría para subir: tierra primero; roca solo si sobra (la necesita para el pico). */
+  pillarBlock(): number {
+    for (const id of [B.DIRT, B.SAND, B.GRAVEL]) if (this.inv.count(id) > 0) return id;
+    if (this.inv.count(B.COBBLE) > (this.inv.count(I.STONE_PICK) ? 0 : 3)) return B.COBBLE;
+    return 0;
+  }
+
+  /** Salta y pone un bloque donde tenía los pies (para salir de un pozo). */
+  private pillar() {
+    const pl = this.player, p = pl.p, id = this.pillarBlock();
+    const fx = Math.floor(p[0]), fy = Math.floor(p[1] + 0.01), fz = Math.floor(p[2]);
+    pl.v[0] = pl.v[2] = 0; pl.v[1] = JUMP_V; pl.jumps++;
+    const still = { f: 0, r: 0, jump: false, down: false, sprint: false };
+    // pasos finos: con pasos de 0,05 s el salto no llega a 1 bloque de altura
+    for (let i = 0; i < 24 && p[1] < fy + 1; i++) pl.update(0.0125, still, this.world);
+    const cur = this.world.getBlock(fx, fy, fz);
+    if (p[1] >= fy + 1 - 1e-3 && !SOLID[cur] && !pl.overlaps(fx, fy, fz)) {
+      if (this.hooks.placeBlock(fx, fy, fz, id)) this.inv.remove(id, 1);
     }
   }
 
@@ -110,7 +137,8 @@ export class AgentBody {
     else if (a === 8) pl.pitch = Math.max(-PITCH_STEP * 3, pl.pitch - PITCH_STEP);
     else if (a === 9) { inp.f = 1; inp.jump = true; }
     pl.yaw = ((pl.yaw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-    for (let i = 0; i < SUBSTEPS; i++) pl.update(STEP_DT / SUBSTEPS, inp, this.world);
+    if (a === 17) this.pillar();
+    else for (let i = 0; i < SUBSTEPS; i++) pl.update(STEP_DT / SUBSTEPS, inp, this.world);
     pl.landed = 0;
     this.updateTarget();
     if (a === 10) this.mine();
@@ -153,6 +181,18 @@ export class AgentBody {
     this.updateTarget();
   }
 
+  /** Mesa más cercana: las que puso el agente (sin límite de profundidad) o, si no, buscando alrededor. */
+  private nearestTable(): number[] | null {
+    const p = this.player.p, w = this.world;
+    let best: number[] | null = null, bd = Infinity;
+    for (const t of this.tables) {
+      if (w.getBlock(t[0], t[1], t[2]) !== B.CRAFTING_TABLE) continue;
+      const d = (t[0] + 0.5 - p[0]) ** 2 + (t[1] + 0.5 - p[1]) ** 2 + (t[2] + 0.5 - p[2]) ** 2;
+      if (d < bd) { bd = d; best = [t[0] + 0.5, t[1] + 0.5, t[2] + 0.5]; }
+    }
+    return best ?? this.nearest([B.CRAFTING_TABLE], 20, 12);
+  }
+
   /** Busca el bloque más cercano de unos tipos (para las "brújulas" de árbol y piedra). */
   private nearest(ids: number[], R: number, ry: number): number[] | null {
     const p = this.player.p, w = this.world;
@@ -190,7 +230,7 @@ export class AgentBody {
     write(this.compass[0], this.nearest([B.LOG], 20, 6));
     // con la roca ya conseguida, la segunda brújula apunta a la mesa de trabajo (hay que volver a ella)
     const back = this.inv.count(B.COBBLE) >= 3 && (this.inv.count(I.WOOD_PICK) > 0 || this.inv.count(I.STONE_PICK) > 0);
-    write(this.compass[1], back ? this.nearest([B.CRAFTING_TABLE], 20, 12) : this.nearest([B.STONE, B.COBBLE], 10, 8));
+    write(this.compass[1], back ? this.nearestTable() : this.nearest([B.STONE, B.COBBLE], 10, 8));
   }
 
   /** Rellena la observación: rejilla (categorías) y extras. */

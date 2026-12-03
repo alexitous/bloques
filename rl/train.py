@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-GRID, NCAT, NX, NA = 486, 8, 47, 17
+GRID, NCAT, NX, NA = 486, 8, 48, 18
 GP = (GRID + 3) // 4 * 4
 REC = GP + 4 * (NX + 3)
 MASK0 = 1 + NCAT + 2 + 7 + 1 + 2 + 8  # posición de la máscara de acciones en los extras
@@ -103,7 +103,20 @@ def main():
     done_steps = 0
     if a.resume:
         ck = torch.load(a.resume)
-        net.load_state_dict(ck['net']); opt.load_state_dict(ck['opt']); done_steps = ck['steps']
+        sd = ck['net']
+        old_na = sd['pi.weight'].shape[0]
+        if old_na < NA:
+            # red antigua con menos acciones: se añaden columnas (máscara) y filas (salida) nuevas
+            k = NA - old_na
+            w = sd['xin.weight']; cut = MASK0 + old_na
+            sd['xin.weight'] = torch.cat([w[:, :cut], torch.zeros(w.shape[0], k), w[:, cut:]], 1)
+            sd['pi.weight'] = torch.cat([sd['pi.weight'], sd['pi.weight'].mean(0, keepdim=True).repeat(k, 1)], 0)
+            sd['pi.bias'] = torch.cat([sd['pi.bias'], torch.full((k,), float(sd['pi.bias'].mean()))])
+            net.load_state_dict(sd)
+            print(f'ampliada de {old_na} a {NA} acciones', flush=True)
+        else:
+            net.load_state_dict(sd); opt.load_state_dict(ck['opt'])
+        done_steps = ck['steps']
     W = Workers(a.workers, a.envs, seed=int(time.time()) % 100000)
     N, T = a.workers * a.envs, a.T
     g, x, _, _, _ = W.recv()

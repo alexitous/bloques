@@ -194,10 +194,10 @@ player.autoJump = TOUCH;
 const stats = new Stats();
 if (save?.stats) Object.assign(stats, save.stats);
 let spawnPoint: number[] = save?.spawn ?? [];
-function findSpawn(): number[] {
+function findSpawn(ox = 0, oz = 0): number[] {
   for (let r = 0; r < (AI ? 2000 : 400); r += AI && r > 360 ? 40 : 8) {
     for (let a = 0; a < 8; a++) {
-      const x = Math.round(Math.cos(a * Math.PI / 4) * r), z = Math.round(Math.sin(a * Math.PI / 4) * r);
+      const x = ox + Math.round(Math.cos(a * Math.PI / 4) * r), z = oz + Math.round(Math.sin(a * Math.PI / 4) * r);
       const c = world.column(x, z);
       if (c.h > SEA + 1 && c.h < 80 && (!AI || c.biome === 5 || r > 360)) {
         if (!world.chunks.has(ckey(x >> 4, z >> 4))) world.generate(x >> 4, z >> 4);
@@ -839,6 +839,21 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) persi
 
 // ---------- modo IA ----------
 let ai: AIDriver | null = null;
+let aiParts: { pol: Policy; ainv: ConstructorParameters<typeof AIDriver>[3]; hooks: ConstructorParameters<typeof AIDriver>[4] } | null = null;
+let aiRound = 1, aiNextAt = 0;
+/** Tras conseguir el objetivo: otra ronda en un bosque nuevo, con el inventario vacío. */
+function aiNewRound() {
+  if (!aiParts) return;
+  const ang = Math.random() * Math.PI * 2, d = 400 + Math.random() * 300;
+  const s = findSpawn(Math.round(player.p[0] + Math.cos(ang) * d), Math.round(player.p[2] + Math.sin(ang) * d));
+  spawnPoint = s;
+  placeOnGround(s[0], s[2]);
+  player.pitch = 0; camPitch = 0;
+  inv.clear(); renderHotbar(true); stats.reset(); hudSig = '';
+  aiRound++;
+  ai = new AIDriver(aiParts.pol, world, player, aiParts.ainv, aiParts.hooks, $('ai-panel'));
+  showToast(`Ronda ${aiRound}: otro bosque, empieza de cero`);
+}
 let camYaw = player.yaw, camPitch = player.pitch;
 async function startAI() {
   try {
@@ -863,6 +878,7 @@ async function startAI() {
         return true;
       },
     };
+    aiParts = { pol, ainv, hooks };
     ai = new AIDriver(pol, world, player, ainv, hooks, $('ai-panel'));
     $('ai-panel').classList.remove('hidden');
     document.body.classList.add('ai');
@@ -920,9 +936,11 @@ function tick(dt: number) {
       if (active && ai.update(dt)) {
         const tg = ai.body.target, tool = tg ? ai.body.bestTool(tg.id) : 0;
         if (ai.last === 10) { if (swing < 0.35) swing = 1; mineFx -= 0.15; if (mineFx <= 0 && tg) { mineFx = 0.3; sfx.play('hit', 0.8); burst(tg.id, tg.x, tg.y, tg.z, 2); } }
+        if (ai.done[7] && !aiNextAt) { aiNextAt = elapsed + 5; showToast(`¡Pico de piedra conseguido en ${Math.round(ai.steps * 0.15)} s!`); }
         const ti = tool ? inv.slots.findIndex((s) => s?.id === tool) : -1;
         if (ti >= 0 && ti < 9) sel = ti;
       }
+      if (aiNextAt && elapsed >= aiNextAt) { aiNextAt = 0; aiNewRound(); }
     } else player.update(dt, inp, world);
     if (player.p[1] < -40) { if (survival()) { deathMsg = 'Caíste al vacío.'; hurtPlayer(1000); } else placeOnGround(player.p[0], player.p[2]); }
     if (survival()) {

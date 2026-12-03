@@ -1449,7 +1449,7 @@ const ITEMS = [
 	B.COBBLE,
 	I.STONE_PICK
 ];
-const NA = 17;
+const NA = 18;
 const NX = 11 + ITEMS.length + 1 + 2 + 8 + NA + 1;
 const YAW_STEP = Math.PI / 6;
 const PITCH_STEP = Math.PI / 6;
@@ -1504,7 +1504,41 @@ var AgentBody = class AgentBody {
 			case 14: return c(B.CRAFTING_TABLE) >= 1 && !!this.target;
 			case 15: return c(B.PLANKS) >= 3 && c(I.STICK) >= 2 && this.near;
 			case 16: return c(B.COBBLE) >= 3 && c(I.STICK) >= 2 && this.near;
+			case 17: {
+				const p = this.player.p;
+				return this.pillarBlock() > 0 && this.player.onGround && !this.player.inWater && !SOLID[this.world.getBlock(p[0], p[1] + 2.2, p[2])];
+			}
 			default: return true;
+		}
+	}
+	/** Bloque que usaría para subir: tierra primero; roca solo si sobra (la necesita para el pico). */
+	pillarBlock() {
+		for (const id of [
+			B.DIRT,
+			B.SAND,
+			B.GRAVEL
+		]) if (this.inv.count(id) > 0) return id;
+		if (this.inv.count(B.COBBLE) > (this.inv.count(I.STONE_PICK) ? 0 : 3)) return B.COBBLE;
+		return 0;
+	}
+	/** Salta y pone un bloque donde tenía los pies (para salir de un pozo). */
+	pillar() {
+		const pl = this.player, p = pl.p, id = this.pillarBlock();
+		const fx = Math.floor(p[0]), fy = Math.floor(p[1] + .01), fz = Math.floor(p[2]);
+		pl.v[0] = pl.v[2] = 0;
+		pl.v[1] = JUMP_V;
+		pl.jumps++;
+		const still = {
+			f: 0,
+			r: 0,
+			jump: false,
+			down: false,
+			sprint: false
+		};
+		for (let i = 0; i < 24 && p[1] < fy + 1; i++) pl.update(.0125, still, this.world);
+		const cur = this.world.getBlock(fx, fy, fz);
+		if (p[1] >= fy + 1 - .001 && !SOLID[cur] && !pl.overlaps(fx, fy, fz)) {
+			if (this.hooks.placeBlock(fx, fy, fz, id)) this.inv.remove(id, 1);
 		}
 	}
 	craft(a) {
@@ -1579,7 +1613,8 @@ var AgentBody = class AgentBody {
 			inp.jump = true;
 		}
 		pl.yaw = (pl.yaw % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-		for (let i = 0; i < 3; i++) pl.update(STEP_DT / 3, inp, this.world);
+		if (a === 17) this.pillar();
+		else for (let i = 0; i < 3; i++) pl.update(STEP_DT / 3, inp, this.world);
 		pl.landed = 0;
 		this.updateTarget();
 		if (a === 10) this.mine();
@@ -1638,6 +1673,24 @@ var AgentBody = class AgentBody {
 		}
 		this.updateTarget();
 	}
+	/** Mesa más cercana: las que puso el agente (sin límite de profundidad) o, si no, buscando alrededor. */
+	nearestTable() {
+		const p = this.player.p, w = this.world;
+		let best = null, bd = 1e400;
+		for (const t of this.tables) {
+			if (w.getBlock(t[0], t[1], t[2]) !== B.CRAFTING_TABLE) continue;
+			const d = (t[0] + .5 - p[0]) ** 2 + (t[1] + .5 - p[1]) ** 2 + (t[2] + .5 - p[2]) ** 2;
+			if (d < bd) {
+				bd = d;
+				best = [
+					t[0] + .5,
+					t[1] + .5,
+					t[2] + .5
+				];
+			}
+		}
+		return best ?? this.nearest([B.CRAFTING_TABLE], 20, 12);
+	}
 	/** Busca el bloque más cercano de unos tipos (para las "brújulas" de árbol y piedra). */
 	nearest(ids, R, ry) {
 		const p = this.player.p, w = this.world;
@@ -1687,7 +1740,7 @@ var AgentBody = class AgentBody {
 		};
 		write(this.compass[0], this.nearest([B.LOG], 20, 6));
 		const back = this.inv.count(B.COBBLE) >= 3 && (this.inv.count(I.WOOD_PICK) > 0 || this.inv.count(I.STONE_PICK) > 0);
-		write(this.compass[1], back ? this.nearest([B.CRAFTING_TABLE], 20, 12) : this.nearest([B.STONE, B.COBBLE], 10, 8));
+		write(this.compass[1], back ? this.nearestTable() : this.nearest([B.STONE, B.COBBLE], 10, 8));
 	}
 	/** Rellena la observación: rejilla (categorías) y extras. */
 	observe(grid, x, timeFrac) {
@@ -1963,7 +2016,7 @@ const pol = new class Policy {
 	}
 	sample(p, rnd = Math.random) {
 		let u = rnd(), a = 0;
-		for (; a < 16; a++) {
+		for (; a < 17; a++) {
 			u -= p[a];
 			if (u <= 0) break;
 		}

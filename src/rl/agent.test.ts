@@ -66,13 +66,30 @@ describe('agente: acciones', () => {
     expect(inv.count(I.STONE_PICK)).toBe(1);
   });
 
+  it('sube poniendo bloques bajo los pies', () => {
+    const { w, p, inv, body } = scene();
+    // pozo de 3 de hondo
+    const x = Math.floor(p.p[0]), z = Math.floor(p.p[2]);
+    for (let y = 48; y <= 50; y++) w.setBlock(x, y, z, 0);
+    for (let i = 0; i < 20; i++) body.act(0);
+    expect(p.p[1]).toBeCloseTo(48, 1);
+    expect(body.canAct(17)).toBe(false);          // sin bloques no puede
+    inv.add(B.DIRT, 5);
+    expect(body.canAct(17)).toBe(true);
+    for (let k = 0; k < 3; k++) { body.act(17); expect(inv.count(B.DIRT), `k=${k} y=${p.p[1]} vy=${p.v[1]} can=${body.canAct(17)}`).toBe(4 - k); for (let i = 0; i < 6; i++) body.act(0); }
+    expect(p.p[1]).toBeCloseTo(51, 1);
+    expect(inv.count(B.DIRT)).toBe(2);
+    body.act(1); body.act(1);
+    expect(Math.abs(p.p[2] - (z + 0.5))).toBeGreaterThan(0.5);   // ya puede andar fuera del pozo
+  });
+
   it('el entorno da observaciones del tamaño correcto y recompensa al conseguir troncos', () => {
     let s = 7; const e = new Env(() => ((s = (s * 16807) % 2147483647) / 2147483647));
     e.reset();
     const g = new Uint8Array(GRID), x = new Float32Array(NX);
     e.observe(g, x);
     expect(x.length).toBe(NX);
-    expect(NA).toBe(17);
+    expect(NA).toBe(18);
     expect(Math.max(...g)).toBeLessThan(8);
     let total = 0;
     for (let i = 0; i < 50; i++) total += e.step(0).r;

@@ -3,7 +3,7 @@
 // Uso: node rl/eval.mjs rl/run1/agent.json [episodios] [semilla]
 import fs from 'fs';
 import { Env } from './env';
-import { GRID, NX } from './core';
+import { STAGES, GRID, NX } from './core';
 import { Policy } from './policy';
 
 const pol = new Policy(JSON.parse(fs.readFileSync(process.argv[2], 'utf8')));
@@ -13,7 +13,7 @@ const rnd = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imu
 Math.random = rnd;
 const env = new Env(rnd);
 const g = new Uint8Array(GRID), x = new Float32Array(NX);
-const reach = new Array(9).fill(0), lens: number[] = [];
+const reach = new Array(STAGES.length + 1).fill(0), lens: number[] = [];
 const t0 = performance.now();
 for (let e = 0; e < n; e++) {
   env.reset();

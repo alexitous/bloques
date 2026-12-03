@@ -10,7 +10,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-GRID, NCAT, NX, NA = 486, 8, 48, 18
+GRID, NCAT, NX, NA = 486, 8, 72, 23
+NA1, NX1 = 18, 48   # primera parte (v1) de acciones y extras; lo nuevo va al final
+NSTAGES = 13
 GP = (GRID + 3) // 4 * 4
 REC = GP + 4 * (NX + 3)
 MASK0 = 1 + NCAT + 2 + 7 + 1 + 2 + 8  # posición de la máscara de acciones en los extras
@@ -65,7 +67,7 @@ class Net(nn.Module):
         z = F.relu(self.emb(grid + self.cell) + self.xin(x))
         z = F.relu(self.h1(z))
         logits = self.pi(z)
-        mask = x[:, MASK0:MASK0 + NA] > 0.5
+        mask = torch.cat([x[:, MASK0:MASK0 + NA1], x[:, NX - (NA - NA1):]], 1) > 0.5
         logits = logits.masked_fill(~mask, -1e9)
         return logits, self.v(z).squeeze(-1)
 
@@ -106,10 +108,11 @@ def main():
         sd = ck['net']
         old_na = sd['pi.weight'].shape[0]
         if old_na < NA:
-            # red antigua con menos acciones: se añaden columnas (máscara) y filas (salida) nuevas
+            # red antigua (v1, 18 acciones y 48 extras): los extras y acciones nuevos van al final
+            assert old_na == NA1 and sd['xin.weight'].shape[1] == NX1, 'solo se amplía desde la v1'
             k = NA - old_na
-            w = sd['xin.weight']; cut = MASK0 + old_na
-            sd['xin.weight'] = torch.cat([w[:, :cut], torch.zeros(w.shape[0], k), w[:, cut:]], 1)
+            w = sd['xin.weight']
+            sd['xin.weight'] = torch.cat([w, torch.zeros(w.shape[0], NX - NX1)], 1)
             sd['pi.weight'] = torch.cat([sd['pi.weight'], sd['pi.weight'].mean(0, keepdim=True).repeat(k, 1)], 0)
             sd['pi.bias'] = torch.cat([sd['pi.bias'], torch.full((k,), float(sd['pi.bias'].mean()))])
             net.load_state_dict(sd)
@@ -178,7 +181,7 @@ def main():
         rec = {'it': it, 'steps': done_steps, 'sps': round(B / (time.time() - ts)), 'roll_s': round(t_roll, 1),
                'ret': round(float(np.mean(rets)) if rets else 0, 2), 'eps': len(stages),
                'stage_mean': round(float(st.mean()), 2),
-               'reach': [round(float((st >= k).mean()), 3) for k in range(1, 9)],
+               'reach': [round(float((st >= k).mean()), 3) for k in range(1, NSTAGES + 1)],
                'pl': round(np.mean([s[0] for s in stats]), 4), 'vl': round(np.mean([s[1] for s in stats]), 4),
                'ent': round(np.mean([s[2] for s in stats]), 3), 'min': round((time.time() - t0) / 60, 1)}
         log.write(json.dumps(rec) + '\n'); log.flush()

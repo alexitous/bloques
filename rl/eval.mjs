@@ -390,6 +390,7 @@ function itemDef(id) {
 	ITEMS$1.set(id, def);
 	return def;
 }
+const maxStack = (id) => itemDef(id).stack;
 [...BLOCKS.filter((b) => b && b.id !== B.AIR).map((b) => b.id), ...[...ITEMS$1.keys()].filter((k) => k >= 256)];
 const MINE = {};
 const m = (ids, hardness, tool, tier = 0, drops) => {
@@ -659,8 +660,102 @@ function matchRecipe(grid, w) {
 	}
 	return null;
 }
-B.IRON, I.IRON_INGOT, B.GOLD, I.GOLD_INGOT, B.SAND, B.GLASS, B.COBBLE, B.STONE, I.PORK_RAW, I.PORK_COOKED, B.LOG, I.COAL, I.CLAY_BALL, I.BRICK, B.CLAY, B.BRICKS;
-I.COAL, B.LOG, B.PLANKS, I.STICK, B.CRAFTING_TABLE, B.BOOKSHELF, B.CHEST, I.WOOD_PICK, I.WOOD_AXE, I.WOOD_SHOVEL, I.WOOD_SWORD;
+const SMELT = {
+	[B.IRON]: I.IRON_INGOT,
+	[B.GOLD]: I.GOLD_INGOT,
+	[B.SAND]: B.GLASS,
+	[B.COBBLE]: B.STONE,
+	[I.PORK_RAW]: I.PORK_COOKED,
+	[B.LOG]: I.COAL,
+	[I.CLAY_BALL]: I.BRICK,
+	[B.CLAY]: B.BRICKS
+};
+const FUEL = {
+	[I.COAL]: 80,
+	[B.LOG]: 15,
+	[B.PLANKS]: 15,
+	[I.STICK]: 5,
+	[B.CRAFTING_TABLE]: 15,
+	[B.BOOKSHELF]: 15,
+	[B.CHEST]: 15,
+	[I.WOOD_PICK]: 10,
+	[I.WOOD_AXE]: 10,
+	[I.WOOD_SHOVEL]: 10,
+	[I.WOOD_SWORD]: 10
+};
+// src/inventory.ts
+const mk = (id, n = 1, dmg = 0) => ({
+	id,
+	n,
+	dmg
+});
+const HOTBAR = [
+	0,
+	1,
+	2,
+	3,
+	4,
+	5,
+	6,
+	7,
+	8
+];
+const MAIN = Array.from({ length: 27 }, (_, i) => i + 9);
+[...HOTBAR, ...MAIN];
+var Furnace = class Furnace {
+	input = null;
+	fuel = null;
+	output = null;
+	burn = 0;
+	burnMax = 0;
+	cook = 0;
+	result() {
+		if (!this.input) return null;
+		const r = SMELT[this.input.id];
+		if (r === void 0) return null;
+		if (this.output && (this.output.id !== r || this.output.n >= maxStack(r))) return null;
+		return r;
+	}
+	get lit() {
+		return this.burn > 0;
+	}
+	tick(dt) {
+		const r = this.result();
+		if (this.burn <= 0 && r !== null && this.fuel && FUEL[this.fuel.id]) {
+			this.burn = this.burnMax = FUEL[this.fuel.id];
+			this.fuel.n--;
+			if (this.fuel.n <= 0) this.fuel = null;
+		}
+		if (this.burn > 0) {
+			this.burn = Math.max(0, this.burn - dt);
+			if (r !== null) {
+				this.cook += dt;
+				if (this.cook >= 8) {
+					this.cook -= 8;
+					this.input.n--;
+					if (this.input.n <= 0) this.input = null;
+					if (this.output) this.output.n++;
+					else this.output = mk(r, 1);
+				}
+			} else this.cook = 0;
+		} else this.cook = Math.max(0, this.cook - dt * 2);
+	}
+	toJSON() {
+		return {
+			input: this.input,
+			fuel: this.fuel,
+			output: this.output,
+			burn: this.burn,
+			burnMax: this.burnMax,
+			cook: this.cook
+		};
+	}
+	static from(o) {
+		const f = new Furnace();
+		Object.assign(f, o);
+		return f;
+	}
+};
 // src/player.ts
 const PW = .3;
 const PH = 1.8;
@@ -1449,8 +1544,15 @@ const ITEMS = [
 	B.COBBLE,
 	I.STONE_PICK
 ];
-const NA = 18;
-const NX = 11 + ITEMS.length + 1 + 2 + 8 + NA + 1;
+const NA = 23;
+const ITEMS2 = [
+	B.IRON,
+	I.IRON_INGOT,
+	B.FURNACE,
+	I.IRON_PICK,
+	I.COAL
+];
+const NX = 11 + ITEMS.length + 1 + 2 + 8 + 18 + 1 + ITEMS2.length + 4 + 2 + 8 + 5;
 const YAW_STEP = Math.PI / 6;
 const PITCH_STEP = Math.PI / 6;
 const STEP_DT = .15;
@@ -1461,7 +1563,14 @@ var AgentBody = class AgentBody {
 	hooks;
 	mining = null;
 	target = null;
-	compass = [/* @__PURE__ */ new Float32Array(4), /* @__PURE__ */ new Float32Array(4)];
+	compass = [
+		/* @__PURE__ */ new Float32Array(4),
+		/* @__PURE__ */ new Float32Array(4),
+		/* @__PURE__ */ new Float32Array(4),
+		/* @__PURE__ */ new Float32Array(4)
+	];
+	furnaces = [];
+	fobj = null;
 	scanT = 0;
 	constructor(world, player, inv, hooks) {
 		this.world = world;
@@ -1470,7 +1579,8 @@ var AgentBody = class AgentBody {
 		this.hooks = hooks;
 	}
 	bestTool(block) {
-		if (block === B.STONE || block === B.COBBLE || block === B.COAL) {
+		if (block === B.STONE || block === B.COBBLE || block === B.COAL || block === B.IRON || block === B.FURNACE) {
+			if (this.inv.count(I.IRON_PICK)) return I.IRON_PICK;
 			if (this.inv.count(I.STONE_PICK)) return I.STONE_PICK;
 			if (this.inv.count(I.WOOD_PICK)) return I.WOOD_PICK;
 		}
@@ -1508,8 +1618,65 @@ var AgentBody = class AgentBody {
 				const p = this.player.p;
 				return this.pillarBlock() > 0 && this.player.onGround && !this.player.inWater && !SOLID[this.world.getBlock(p[0], p[1] + 2.2, p[2])];
 			}
+			case 18: return c(B.COBBLE) >= 8 && this.near;
+			case 19: return c(B.FURNACE) >= 1 && !!this.target;
+			case 20: {
+				const f = this.fobj;
+				return !!f && c(B.IRON) >= 1 && (!f.input || f.input.id === B.IRON) && this.fuelFor(f, c(B.IRON)) !== null;
+			}
+			case 21: return !!this.fobj?.output;
+			case 22: return c(I.IRON_INGOT) >= 3 && c(I.STICK) >= 2 && this.near;
 			default: return true;
 		}
+	}
+	/** Combustible necesario para fundir n más: [id, unidades] o null si no hay bastante. */
+	fuelFor(f, n) {
+		const queued = (f.input?.n ?? 0) + n;
+		const have = f.burn + (f.fuel ? (FUEL[f.fuel.id] ?? 0) * f.fuel.n : 0);
+		const need = queued * 8 - have;
+		if (need <= 0) return [0, 0];
+		for (const id of [
+			I.COAL,
+			B.LOG,
+			B.PLANKS
+		]) {
+			if (f.fuel && f.fuel.id !== id) continue;
+			const units = Math.ceil(need / FUEL[id]);
+			if (this.inv.count(id) >= units) return [id, units];
+		}
+		return null;
+	}
+	furnaceNear() {
+		const p = this.player.p, w = this.world;
+		this.furnaces = this.furnaces.filter((t) => w.getBlock(t[0], t[1], t[2]) === B.FURNACE);
+		this.fobj = null;
+		for (const t of this.furnaces) {
+			const dx = t[0] + .5 - p[0], dy = t[1] + .5 - (p[1] + .9), dz = t[2] + .5 - p[2];
+			if (dx * dx + dy * dy + dz * dz <= 36) {
+				this.fobj = this.hooks.furnace(t[0], t[1], t[2]);
+				if (this.fobj) return;
+			}
+		}
+	}
+	loadFurnace() {
+		const f = this.fobj, n = this.inv.count(B.IRON);
+		if (!f || n < 1 || f.input && f.input.id !== B.IRON) return;
+		const fuel = this.fuelFor(f, n);
+		if (!fuel) return;
+		this.inv.remove(B.IRON, n);
+		if (f.input) f.input.n += n;
+		else f.input = mk(B.IRON, n);
+		if (fuel[1] > 0) {
+			this.inv.remove(fuel[0], fuel[1]);
+			if (f.fuel) f.fuel.n += fuel[1];
+			else f.fuel = mk(fuel[0], fuel[1]);
+		}
+	}
+	takeFurnace() {
+		const f = this.fobj;
+		if (!f?.output) return;
+		this.inv.add(f.output.id, f.output.n);
+		f.output = null;
 	}
 	/** Bloque que usaría para subir: tierra primero; roca solo si sobra (la necesita para el pico). */
 	pillarBlock() {
@@ -1588,6 +1755,29 @@ var AgentBody = class AgentBody {
 			S,
 			0
 		], 3, I.STONE_PICK, 1, [[C, 3], [S, 2]]);
+		if (a === 18) run([
+			C,
+			C,
+			C,
+			C,
+			0,
+			C,
+			C,
+			C,
+			C
+		], 3, B.FURNACE, 1, [[C, 8]]);
+		const N = I.IRON_INGOT;
+		if (a === 22) run([
+			N,
+			N,
+			N,
+			0,
+			S,
+			0,
+			0,
+			S,
+			0
+		], 3, I.IRON_PICK, 1, [[N, 3], [S, 2]]);
 	}
 	/** Aplica una acción durante STEP_DT segundos. */
 	act(a) {
@@ -1618,8 +1808,11 @@ var AgentBody = class AgentBody {
 		pl.landed = 0;
 		this.updateTarget();
 		if (a === 10) this.mine();
-		else if (a >= 11 && a <= 16 && a !== 14) this.craft(a);
-		else if (a === 14) this.placeTable();
+		else if (a >= 11 && a <= 16 && a !== 14 || a === 18 || a === 22) this.craft(a);
+		else if (a === 14) this.placeTable(B.CRAFTING_TABLE);
+		else if (a === 19) this.placeTable(B.FURNACE);
+		else if (a === 20) this.loadFurnace();
+		else if (a === 21) this.takeFurnace();
 	}
 	updateTarget() {
 		const pl = this.player, cp = Math.cos(pl.pitch);
@@ -1635,6 +1828,7 @@ var AgentBody = class AgentBody {
 		], dir, 4.5, (id) => id !== B.WATER);
 		const t = this.target, m = this.mining;
 		this.near = this.tableNear();
+		this.furnaceNear();
 		if (m && (!t || t.x !== m.x || t.y !== m.y || t.z !== m.z)) this.mining = null;
 	}
 	mine() {
@@ -1657,15 +1851,15 @@ var AgentBody = class AgentBody {
 		this.mining = null;
 		this.updateTarget();
 	}
-	placeTable() {
+	placeTable(id) {
 		const t = this.target;
 		if (!t) return;
 		const x = t.x + t.nx, y = t.y + t.ny, z = t.z + t.nz;
 		const cur = this.world.getBlock(x, y, z);
 		if (SOLID[cur] || cur === B.WATER || this.player.overlaps(x, y, z)) return;
-		if (this.hooks.placeBlock(x, y, z, B.CRAFTING_TABLE)) {
-			this.inv.remove(B.CRAFTING_TABLE, 1);
-			this.tables.push([
+		if (this.hooks.placeBlock(x, y, z, id)) {
+			this.inv.remove(id, 1);
+			(id === B.FURNACE ? this.furnaces : this.tables).push([
 				x,
 				y,
 				z
@@ -1740,7 +1934,29 @@ var AgentBody = class AgentBody {
 		};
 		write(this.compass[0], this.nearest([B.LOG], 20, 6));
 		const back = this.inv.count(B.COBBLE) >= 3 && (this.inv.count(I.WOOD_PICK) > 0 || this.inv.count(I.STONE_PICK) > 0);
-		write(this.compass[1], back ? this.nearestTable() : this.nearest([B.STONE, B.COBBLE], 10, 8));
+		const stoneQ = () => this.nearest([B.STONE, B.COBBLE], 10, 8);
+		const c = (id) => this.inv.count(id);
+		if (!c(I.STONE_PICK) && !c(I.IRON_PICK)) {
+			write(this.compass[1], back ? this.nearestTable() : stoneQ());
+			write(this.compass[2], null);
+		} else {
+			const furnaceExists = c(B.FURNACE) > 0 || this.furnaces.length > 0;
+			write(this.compass[1], !furnaceExists && c(B.COBBLE) < 8 ? stoneQ() : this.nearestTable());
+			write(this.compass[2], this.nearest([B.IRON], 16, 16));
+		}
+		let fq = null, fd = 1e400;
+		for (const t of this.furnaces) {
+			const d = (t[0] - p[0]) ** 2 + (t[1] - p[1]) ** 2 + (t[2] - p[2]) ** 2;
+			if (d < fd) {
+				fd = d;
+				fq = [
+					t[0] + .5,
+					t[1] + .5,
+					t[2] + .5
+				];
+			}
+		}
+		write(this.compass[3], fq);
 	}
 	/** Rellena la observación: rejilla (categorías) y extras. */
 	observe(grid, x, timeFrac) {
@@ -1763,12 +1979,38 @@ var AgentBody = class AgentBody {
 		x[k++] = this.near ? 1 : 0;
 		x[k++] = pl.onGround ? 1 : 0;
 		x[k++] = pl.inWater ? 1 : 0;
-		for (const c of this.compass) for (let j = 0; j < 4; j++) x[k++] = c[j];
-		for (let a = 0; a < NA; a++) x[k++] = this.canAct(a) ? 1 : 0;
+		for (let ci = 0; ci < 2; ci++) for (let j = 0; j < 4; j++) x[k++] = this.compass[ci][j];
+		for (let a = 0; a < 18; a++) x[k++] = this.canAct(a) ? 1 : 0;
 		x[k++] = timeFrac;
+		for (const id of ITEMS2) x[k++] = Math.min(this.inv.count(id), 8) / 4;
+		const f = this.fobj;
+		x[k++] = f ? 1 : 0;
+		x[k++] = f?.input ? Math.min(f.input.n, 6) / 3 : 0;
+		x[k++] = f?.output ? Math.min(f.output.n, 6) / 3 : 0;
+		x[k++] = f?.lit ? 1 : 0;
+		x[k++] = t?.id === B.IRON ? 1 : 0;
+		x[k++] = t?.id === B.FURNACE ? 1 : 0;
+		for (let ci = 2; ci < 4; ci++) for (let j = 0; j < 4; j++) x[k++] = this.compass[ci][j];
+		for (let a = 18; a < NA; a++) x[k++] = this.canAct(a) ? 1 : 0;
 		if (k !== NX) throw new Error(`NX ${k} != ${NX}`);
 	}
 };
+/** Etapas del objetivo (para recompensas y para mostrar el progreso). */
+const STAGES = [
+	"tronco",
+	"tablones",
+	"palos",
+	"mesa",
+	"mesa puesta",
+	"pico de madera",
+	"roca",
+	"pico de piedra",
+	"horno",
+	"horno puesto",
+	"mena de hierro",
+	"lingote de hierro",
+	"pico de hierro"
+];
 // src/rl/env.ts
 var MapInv = class {
 	m = /* @__PURE__ */ new Map();
@@ -1782,25 +2024,26 @@ var MapInv = class {
 		this.m.set(id, Math.max(0, this.count(id) - n));
 	}
 };
-const MAX_STEPS = 1500;
+const MAX_STEPS = 3e3;
+const GOAL = STAGES.length - 1;
 var Env = class {
 	rnd;
 	world;
 	player;
 	inv;
 	body;
+	furnaces = /* @__PURE__ */ new Map();
 	t = 0;
 	stage = 0;
 	logs = 0;
 	cobble = 0;
+	iron = 0;
+	ingots = 0;
 	ret = 0;
 	phi = 0;
 	prog = /* @__PURE__ */ new Map();
 	lastPhase = 0;
 	dug = 0;
-	phase() {
-		return this.inv.count(I.WOOD_PICK) || this.inv.count(I.STONE_PICK) ? this.inv.count(B.COBBLE) >= 3 ? 3 : 2 : this.logs < 3 ? 0 : 1;
-	}
 	constructor(rnd = Math.random) {
 		this.rnd = rnd;
 	}
@@ -1811,6 +2054,7 @@ var Env = class {
 	reset() {
 		for (let tries = 0;; tries++) {
 			this.world = new World(Math.floor(this.rnd() * 2 ** 31));
+			this.furnaces = /* @__PURE__ */ new Map();
 			const wantForest = this.rnd() < .75;
 			let sx = 0, sz = 0, found = false;
 			for (let k = 0; k < 300 && !found; k++) {
@@ -1833,11 +2077,18 @@ var Env = class {
 			this.player.yaw = Math.floor(this.rnd() * 12) * (Math.PI / 6);
 			this.player.pitch = 0;
 			this.inv = new MapInv();
+			const fur = this.furnaces;
 			this.body = new AgentBody(this.world, this.player, this.inv, {
 				breakBlock: (x, y, z) => {
 					this.world.setBlock(x, y, z, B.AIR);
+					fur.delete(`${x},${y},${z}`);
 				},
-				placeBlock: (x, y, z, bid) => this.world.setBlock(x, y, z, bid)
+				placeBlock: (x, y, z, bid) => {
+					const ok = this.world.setBlock(x, y, z, bid);
+					if (ok && bid === B.FURNACE) fur.set(`${x},${y},${z}`, new Furnace());
+					return ok;
+				},
+				furnace: (x, y, z) => fur.get(`${x},${y},${z}`) ?? null
 			});
 			this.body.scan(true);
 			if (this.body.compass[0][3] === 0 && tries < 20) continue;
@@ -1847,51 +2098,70 @@ var Env = class {
 		this.stage = 0;
 		this.logs = 0;
 		this.cobble = 0;
+		this.iron = 0;
+		this.ingots = 0;
 		this.ret = 0;
 		this.prog.clear();
 		this.dug = 0;
 		this.body.updateTarget();
-		this.phi = this.potential();
-		this.lastPhase = this.phase();
+		[this.lastPhase, this.phi] = this.potential();
 	}
-	/** Potencial para guiar hacia el siguiente objetivo (árbol o piedra). */
+	/** Fase del objetivo y potencial para guiar hacia el siguiente sitio (árbol, piedra, mesa, hierro, horno). */
 	potential() {
-		const c = this.inv.count(I.WOOD_PICK) || this.inv.count(I.STONE_PICK) ? this.body.compass[1] : this.logs < 3 ? this.body.compass[0] : null;
-		if (!c || c[3] === 0) return 0;
-		return -c[3] * 24 * (c === this.body.compass[1] ? .1 : .03);
+		const c = (id) => this.inv.count(id), cp = this.body.compass;
+		const pot = (q, k) => q[3] === 0 ? 0 : -q[3] * 24 * k;
+		if (!c(I.WOOD_PICK) && !c(I.STONE_PICK) && !c(I.IRON_PICK)) return this.logs < 3 ? [0, pot(cp[0], .03)] : [1, 0];
+		if (!c(I.STONE_PICK) && !c(I.IRON_PICK)) return [c(B.COBBLE) >= 3 ? 3 : 2, pot(cp[1], .1)];
+		if (!(c(B.FURNACE) > 0 || this.body.furnaces.length > 0)) return [c(B.COBBLE) >= 8 ? 5 : 4, pot(cp[1], .05)];
+		let queued = 0;
+		for (const f of this.furnaces.values()) queued += (f.input?.n ?? 0) + (f.output?.n ?? 0);
+		if (c(B.IRON) + c(I.IRON_INGOT) + queued < 3) return [6, pot(cp[2], .1)];
+		if (c(I.IRON_INGOT) < 3) return [7, pot(cp[3], .1)];
+		return [8, pot(cp[1], .1)];
 	}
 	step(a) {
-		const inv = this.inv, before = {
-			log: inv.count(B.LOG),
-			cob: inv.count(B.COBBLE)
+		const inv = this.inv, c = (id) => inv.count(id);
+		const before = {
+			log: c(B.LOG),
+			cob: c(B.COBBLE),
+			iron: c(B.IRON),
+			ing: c(I.IRON_INGOT)
 		};
 		this.body.act(a);
+		for (const f of this.furnaces.values()) f.tick(STEP_DT);
 		this.ensureChunks();
 		this.t++;
 		let r = 0;
 		const m = this.body.mining, tg = this.body.target;
 		if (a === 10 && m && tg) {
-			const hasPick = inv.count(I.WOOD_PICK) + inv.count(I.STONE_PICK) > 0;
+			const hasPick = c(I.WOOD_PICK) + c(I.STONE_PICK) + c(I.IRON_PICK) > 0;
+			const stonePick = c(I.STONE_PICK) + c(I.IRON_PICK) > 0;
 			const soft = tg.id === B.DIRT || tg.id === B.GRASS || tg.id === B.SAND || tg.id === B.GRAVEL;
 			const digDown = soft && this.dug < 6 && hasPick && this.cobble < 3 && tg.y < this.player.p[1] - .01 && this.body.compass[1][2] < 0;
-			if (tg.id === B.LOG ? this.logs < 3 : tg.id === B.STONE || tg.id === B.COBBLE ? hasPick && this.cobble < 3 : digDown) {
+			if (tg.id === B.LOG ? this.logs < 5 : tg.id === B.STONE || tg.id === B.COBBLE ? hasPick && this.cobble < 11 : tg.id === B.IRON ? stonePick && this.iron < 3 : digDown) {
 				const k = `${m.x},${m.y},${m.z}`, prev = this.prog.get(k) ?? 0;
 				if (m.prog > prev) {
-					r += .3 * (Math.min(1, m.prog) - prev);
+					r += (tg.id === B.IRON ? .6 : .3) * (Math.min(1, m.prog) - prev);
 					this.prog.set(k, Math.min(1, m.prog));
 					if (soft && !prev) this.dug++;
 				}
 			}
 		}
-		const gotLog = inv.count(B.LOG) - before.log, gotCob = inv.count(B.COBBLE) - before.cob;
-		if (gotLog > 0) {
-			for (let i = 0; i < gotLog; i++) if (this.logs + i < 3) r += 1;
-			this.logs += gotLog;
+		const gotLog = c(B.LOG) - before.log, gotCob = c(B.COBBLE) - before.cob, gotIron = c(B.IRON) - before.iron, gotIng = c(I.IRON_INGOT) - before.ing;
+		for (let i = 0; i < gotLog; i++) {
+			const n = this.logs + i;
+			r += n < 3 ? 1 : n < 5 ? .5 : 0;
 		}
-		if (gotCob > 0) {
-			for (let i = 0; i < gotCob; i++) if (this.cobble + i < 3) r += 1;
-			this.cobble += gotCob;
+		for (let i = 0; i < gotCob; i++) {
+			const n = this.cobble + i;
+			r += n < 3 ? 1 : n < 11 ? .3 : 0;
 		}
+		for (let i = 0; i < gotIron; i++) if (this.iron + i < 3) r += 2;
+		for (let i = 0; i < gotIng; i++) if (this.ingots + i < 3) r += 1.5;
+		if (gotLog > 0) this.logs += gotLog;
+		if (gotCob > 0) this.cobble += gotCob;
+		if (gotIron > 0) this.iron += gotIron;
+		if (gotIng > 0) this.ingots += gotIng;
 		const ach = (s, cond, rew) => {
 			if (cond && !(this.stage & 1 << s)) {
 				this.stage |= 1 << s;
@@ -1899,30 +2169,40 @@ var Env = class {
 			}
 		};
 		ach(0, this.logs > 0, 0);
-		ach(1, inv.count(B.PLANKS) > 0, .5);
-		ach(2, inv.count(I.STICK) > 0, .5);
-		ach(3, inv.count(B.CRAFTING_TABLE) > 0 || (this.stage & 16) > 0, 1);
-		ach(4, a === 14 && inv.count(B.CRAFTING_TABLE) === 0 && this.body.tableNear(), 1);
-		ach(5, inv.count(I.WOOD_PICK) > 0, 2);
+		ach(1, c(B.PLANKS) > 0, .5);
+		ach(2, c(I.STICK) > 0, .5);
+		ach(3, c(B.CRAFTING_TABLE) > 0 || (this.stage & 16) > 0, 1);
+		ach(4, a === 14 && c(B.CRAFTING_TABLE) === 0 && this.body.tableNear(), 1);
+		ach(5, c(I.WOOD_PICK) > 0, 2);
 		ach(6, this.cobble > 0, 0);
-		ach(7, inv.count(I.STONE_PICK) > 0, 5);
-		if (this.phase() !== this.lastPhase) this.body.scan(true);
-		const phi = this.potential(), ph = this.phase();
+		ach(7, c(I.STONE_PICK) > 0, 5);
+		ach(8, c(B.FURNACE) > 0 || this.body.furnaces.length > 0, 2);
+		ach(9, this.body.furnaces.length > 0, 1);
+		ach(10, this.iron > 0, 0);
+		ach(11, this.ingots > 0, 0);
+		ach(12, c(I.IRON_PICK) > 0, 10);
+		if (a === 20 && !(this.stage & 8192)) {
+			this.stage |= 8192;
+			r += 1;
+		}
+		const [ph0] = this.potential();
+		if (ph0 !== this.lastPhase) this.body.scan(true);
+		const [ph, phi] = this.potential();
 		if (ph === this.lastPhase) r += .997 * phi - this.phi;
 		this.phi = phi;
 		this.lastPhase = ph;
 		if (this.player.p[1] < 1) r -= 1;
-		const done = (this.stage & 128) !== 0 || this.t >= 1500 || this.player.p[1] < 1;
+		const done = (this.stage & 1 << GOAL) !== 0 || this.t >= 3e3 || this.player.p[1] < 1;
 		this.ret += r;
 		return {
 			r,
 			done
 		};
 	}
-	/** Etapa más alta alcanzada (0 = nada, 8 = pico de piedra). */
+	/** Etapa más alta alcanzada (0 = nada, 13 = pico de hierro). */
 	bestStage() {
 		let s = 0;
-		for (let i = 0; i < 8; i++) if (this.stage & 1 << i) s = i + 1;
+		for (let i = 0; i <= GOAL; i++) if (this.stage & 1 << i) s = i + 1;
 		return s;
 	}
 	observe(grid, x) {
@@ -2016,7 +2296,7 @@ const pol = new class Policy {
 	}
 	sample(p, rnd = Math.random) {
 		let u = rnd(), a = 0;
-		for (; a < 17; a++) {
+		for (; a < 22; a++) {
 			u -= p[a];
 			if (u <= 0) break;
 		}
@@ -2036,7 +2316,7 @@ Math.random = rnd;
 const env = new Env(rnd);
 const g = /* @__PURE__ */ new Uint8Array(486);
 const x = new Float32Array(NX);
-const reach = new Array(9).fill(0);
+const reach = new Array(STAGES.length + 1).fill(0);
 const lens = [];
 const t0 = performance.now();
 for (let e = 0; e < n; e++) {

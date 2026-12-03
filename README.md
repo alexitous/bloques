@@ -68,7 +68,7 @@ URL: `?seed=123` fija la semilla, `?rd=8` la distancia de visión, `?mode=creati
 En el menú, **🤖 Ver jugar a la IA** abre un mundo nuevo (no toca tu partida) donde una red neuronal controla al jugador. Su objetivo: talar, hacer tablones, palos y mesa, ponerla, fabricar un pico de madera, cavar hasta la piedra y fabricar un pico de piedra. El panel muestra lo que hace y lo que ya ha conseguido.
 
 - **Qué ve:** un cubo de 9×9×6 bloques a su alrededor (simplificado en 8 tipos: aire, tierra, piedra, tronco, hojas, agua, mesa, otros), lo que tiene en la mira, su inventario y dos "brújulas" que apuntan al tronco y a la piedra más cercanos. No ve píxeles.
-- **Qué puede hacer:** 18 acciones: moverse, girar, mirar arriba/abajo, saltar, picar, subir poniendo un bloque bajo los pies y 6 de fabricar/poner (la fabricación usa las recetas reales del juego).
+- **Qué puede hacer:** 23 acciones: moverse, girar, mirar arriba/abajo, saltar, picar, subir poniendo un bloque bajo los pies, fabricar/poner (mesa, picos, horno) y usar el horno (la fabricación usa las recetas reales del juego).
 - **Cómo aprendió:** PPO (PyTorch, en CPU) con el juego simulado sin gráficos en Node (`src/rl/env.ts`), usando el mismo código de mundo, física, minado y recetas que el juego. Recompensa por cada logro y un pequeño empujón por acercarse al objetivo.
 - En el navegador la red se ejecuta en JS puro (`src/rl/policy.ts`, pesos en `public/agent.json`).
 
@@ -82,7 +82,7 @@ npx rolldown src/rl/eval.ts --platform node --format esm -o rl/eval.mjs && node 
 cp rl/run1/agent.json public/agent.json
 ```
 
-Resultado actual (200 partidas en mundos nuevos): 97 % llega al pico de piedra, en unos 40 s de juego de media. La IA puede fabricar si su mesa está a 6 bloques o menos (el jugador llega a 4,5).
+Resultado actual (200 partidas en mundos nuevos): el 61 % consigue el pico de hierro (madera → mesa → pico de madera → roca → pico de piedra → horno → mena de hierro → fundir → pico de hierro), en unos 5 min de juego; el 98 % llega al pico de piedra. La IA puede fabricar si su mesa está a 6 bloques o menos (el jugador llega a 4,5).
 
 ## Desarrollo
 

@@ -1,7 +1,8 @@
 // Núcleo compartido del agente de IA: lo que "ve" (observación) y lo que puede hacer (acciones).
 // Lo usan el entorno de entrenamiento (Node, sin gráficos) y el modo IA del juego en el navegador.
 import { B, SOLID } from '../blocks';
-import { I, breakTime, harvestDrops, itemDef } from '../items';
+import { COOK_TIME, FUEL, I, breakTime, harvestDrops, itemDef } from '../items';
+import { mk, type Furnace } from '../inventory';
 import { matchRecipe } from '../items';
 import { EYE, JUMP_V, raycast, type Hit, type Player } from '../player';
 import { CS, H, cidx, type World } from '../world';
@@ -24,10 +25,16 @@ export const ACTIONS = [
   'nada', 'avanzar', 'retroceder', 'izquierda', 'derecha', 'girar izq.', 'girar der.', 'mirar arriba', 'mirar abajo',
   'saltar', 'picar', 'hacer tablones', 'hacer palos', 'hacer mesa', 'poner mesa', 'hacer pico de madera', 'hacer pico de piedra',
   'subir (bloque bajo los pies)',
+  'hacer horno', 'poner horno', 'cargar horno', 'sacar del horno', 'hacer pico de hierro',
 ] as const;
-export const NA = ACTIONS.length;            // 18
-// extras: pitch(1) + mira(NCAT+2) + inventario(7) + mesa cerca(1) + suelo/agua(2) + brújulas 2x4 + máscara(NA) + tiempo(1)
-export const NX = 1 + NCAT + 2 + ITEMS.length + 1 + 2 + 8 + NA + 1;
+export const NA = ACTIONS.length;            // 23
+/** Acciones de la primera versión: su máscara va en medio de los extras; la de las nuevas, al final. */
+export const NA1 = 18;
+export const ITEMS2 = [B.IRON, I.IRON_INGOT, B.FURNACE, I.IRON_PICK, I.COAL] as const;
+// extras v1: pitch(1) + mira(NCAT+2) + inventario(7) + mesa cerca(1) + suelo/agua(2) + brújulas 2x4 + máscara(NA1) + tiempo(1)
+// extras v2: inventario(5) + horno cerca/entrada/salida/encendido(4) + mira hierro/horno(2) + brújulas hierro/horno 2x4 + máscara(NA-NA1)
+export const NX1 = 1 + NCAT + 2 + ITEMS.length + 1 + 2 + 8 + NA1 + 1;
+export const NX = NX1 + ITEMS2.length + 4 + 2 + 8 + (NA - NA1);
 
 export const YAW_STEP = Math.PI / 6, PITCH_STEP = Math.PI / 6;
 export const STEP_DT = 0.15, SUBSTEPS = 3;
@@ -38,17 +45,22 @@ export interface AgentHooks {
   /** romper un bloque (sin soltar objetos; el agente los recoge directamente) */
   breakBlock(x: number, y: number, z: number): void;
   placeBlock(x: number, y: number, z: number, id: number): boolean;
+  /** el horno que hay en esa posición (o null) */
+  furnace(x: number, y: number, z: number): Furnace | null;
 }
 
 export class AgentBody {
   mining: { x: number; y: number; z: number; prog: number } | null = null;
   target: Hit | null = null;
-  compass = [new Float32Array(4), new Float32Array(4)];
+  compass = [new Float32Array(4), new Float32Array(4), new Float32Array(4), new Float32Array(4)];
+  furnaces: number[][] = [];
+  fobj: Furnace | null = null;
   private scanT = 0;
   constructor(public world: World, public player: Player, public inv: AgentInv, public hooks: AgentHooks) {}
 
   bestTool(block: number): number {
-    if (block === B.STONE || block === B.COBBLE || block === B.COAL) {
+    if (block === B.STONE || block === B.COBBLE || block === B.COAL || block === B.IRON || block === B.FURNACE) {
+      if (this.inv.count(I.IRON_PICK)) return I.IRON_PICK;
       if (this.inv.count(I.STONE_PICK)) return I.STONE_PICK;
       if (this.inv.count(I.WOOD_PICK)) return I.WOOD_PICK;
     }
@@ -87,8 +99,55 @@ export class AgentBody {
         return this.pillarBlock() > 0 && this.player.onGround && !this.player.inWater &&
           !SOLID[this.world.getBlock(p[0], p[1] + 2.2, p[2])];
       }
+      case 18: return c(B.COBBLE) >= 8 && this.near;
+      case 19: return c(B.FURNACE) >= 1 && !!this.target;
+      case 20: { const f = this.fobj; return !!f && c(B.IRON) >= 1 && (!f.input || f.input.id === B.IRON) && this.fuelFor(f, c(B.IRON)) !== null; }
+      case 21: return !!this.fobj?.output;
+      case 22: return c(I.IRON_INGOT) >= 3 && c(I.STICK) >= 2 && this.near;
       default: return true;
     }
+  }
+
+  /** Combustible necesario para fundir n más: [id, unidades] o null si no hay bastante. */
+  fuelFor(f: Furnace, n: number): [number, number] | null {
+    const queued = (f.input?.n ?? 0) + n;
+    const have = f.burn + (f.fuel ? (FUEL[f.fuel.id] ?? 0) * f.fuel.n : 0);
+    const need = queued * COOK_TIME - have;
+    if (need <= 0) return [0, 0];
+    for (const id of [I.COAL, B.LOG, B.PLANKS]) {
+      if (f.fuel && f.fuel.id !== id) continue;
+      const units = Math.ceil(need / FUEL[id]);
+      if (this.inv.count(id) >= units) return [id, units];
+    }
+    return null;
+  }
+
+  private furnaceNear() {
+    const p = this.player.p, w = this.world;
+    this.furnaces = this.furnaces.filter((t) => w.getBlock(t[0], t[1], t[2]) === B.FURNACE);
+    this.fobj = null;
+    for (const t of this.furnaces) {
+      const dx = t[0] + 0.5 - p[0], dy = t[1] + 0.5 - (p[1] + 0.9), dz = t[2] + 0.5 - p[2];
+      if (dx * dx + dy * dy + dz * dz <= 36) { this.fobj = this.hooks.furnace(t[0], t[1], t[2]); if (this.fobj) return; }
+    }
+  }
+
+  private loadFurnace() {
+    // la máscara se calculó antes de moverse: puede que el horno ya no esté al alcance
+    const f = this.fobj, n = this.inv.count(B.IRON);
+    if (!f || n < 1 || (f.input && f.input.id !== B.IRON)) return;
+    const fuel = this.fuelFor(f, n);
+    if (!fuel) return;
+    this.inv.remove(B.IRON, n);
+    if (f.input) f.input.n += n; else f.input = mk(B.IRON, n);
+    if (fuel[1] > 0) { this.inv.remove(fuel[0], fuel[1]); if (f.fuel) f.fuel.n += fuel[1]; else f.fuel = mk(fuel[0], fuel[1]); }
+  }
+
+  private takeFurnace() {
+    const f = this.fobj;
+    if (!f?.output) return;
+    this.inv.add(f.output.id, f.output.n);
+    f.output = null;
   }
 
   /** Bloque que usaría para subir: tierra primero; roca solo si sobra (la necesita para el pico). */
@@ -124,6 +183,9 @@ export class AgentBody {
     if (a === 13) run([P, P, P, P], 2, B.CRAFTING_TABLE, 1, [[P, 4]]);
     if (a === 15) run([P, P, P, 0, S, 0, 0, S, 0], 3, I.WOOD_PICK, 1, [[P, 3], [S, 2]]);
     if (a === 16) run([C, C, C, 0, S, 0, 0, S, 0], 3, I.STONE_PICK, 1, [[C, 3], [S, 2]]);
+    if (a === 18) run([C, C, C, C, 0, C, C, C, C], 3, B.FURNACE, 1, [[C, 8]]);
+    const N = I.IRON_INGOT;
+    if (a === 22) run([N, N, N, 0, S, 0, 0, S, 0], 3, I.IRON_PICK, 1, [[N, 3], [S, 2]]);
   }
 
   /** Aplica una acción durante STEP_DT segundos. */
@@ -142,8 +204,11 @@ export class AgentBody {
     pl.landed = 0;
     this.updateTarget();
     if (a === 10) this.mine();
-    else if (a >= 11 && a <= 16 && a !== 14) this.craft(a);
-    else if (a === 14) this.placeTable();
+    else if ((a >= 11 && a <= 16 && a !== 14) || a === 18 || a === 22) this.craft(a);
+    else if (a === 14) this.placeTable(B.CRAFTING_TABLE);
+    else if (a === 19) this.placeTable(B.FURNACE);
+    else if (a === 20) this.loadFurnace();
+    else if (a === 21) this.takeFurnace();
   }
 
   updateTarget() {
@@ -152,6 +217,7 @@ export class AgentBody {
     this.target = raycast(this.world, [pl.p[0], pl.p[1] + EYE, pl.p[2]], dir, 4.5, (id) => id !== B.WATER);
     const t = this.target, m = this.mining;
     this.near = this.tableNear();
+    this.furnaceNear();
     if (m && (!t || t.x !== m.x || t.y !== m.y || t.z !== m.z)) this.mining = null;
   }
 
@@ -171,13 +237,13 @@ export class AgentBody {
     this.updateTarget();
   }
 
-  private placeTable() {
+  private placeTable(id: number) {
     const t = this.target;
     if (!t) return;
     const x = t.x + t.nx, y = t.y + t.ny, z = t.z + t.nz;
     const cur = this.world.getBlock(x, y, z);
     if (SOLID[cur] || cur === B.WATER || this.player.overlaps(x, y, z)) return;
-    if (this.hooks.placeBlock(x, y, z, B.CRAFTING_TABLE)) { this.inv.remove(B.CRAFTING_TABLE, 1); this.tables.push([x, y, z]); }
+    if (this.hooks.placeBlock(x, y, z, id)) { this.inv.remove(id, 1); (id === B.FURNACE ? this.furnaces : this.tables).push([x, y, z]); }
     this.updateTarget();
   }
 
@@ -230,7 +296,21 @@ export class AgentBody {
     write(this.compass[0], this.nearest([B.LOG], 20, 6));
     // con la roca ya conseguida, la segunda brújula apunta a la mesa de trabajo (hay que volver a ella)
     const back = this.inv.count(B.COBBLE) >= 3 && (this.inv.count(I.WOOD_PICK) > 0 || this.inv.count(I.STONE_PICK) > 0);
-    write(this.compass[1], back ? this.nearestTable() : this.nearest([B.STONE, B.COBBLE], 10, 8));
+    const stoneQ = () => this.nearest([B.STONE, B.COBBLE], 10, 8);
+    const c = (id: number) => this.inv.count(id);
+    if (!c(I.STONE_PICK) && !c(I.IRON_PICK)) { write(this.compass[1], back ? this.nearestTable() : stoneQ()); write(this.compass[2], null); }
+    else {
+      const furnaceExists = c(B.FURNACE) > 0 || this.furnaces.length > 0;
+      // horno: primero 8 de roca y luego a la mesa; con el horno, a la mesa (para el pico de hierro)
+      write(this.compass[1], !furnaceExists && c(B.COBBLE) < 8 ? stoneQ() : this.nearestTable());
+      write(this.compass[2], this.nearest([B.IRON], 16, 16));
+    }
+    let fq: number[] | null = null, fd = Infinity;
+    for (const t of this.furnaces) {
+      const d = (t[0] - p[0]) ** 2 + (t[1] - p[1]) ** 2 + (t[2] - p[2]) ** 2;
+      if (d < fd) { fd = d; fq = [t[0] + 0.5, t[1] + 0.5, t[2] + 0.5]; }
+    }
+    write(this.compass[3], fq);
   }
 
   /** Rellena la observación: rejilla (categorías) y extras. */
@@ -254,12 +334,24 @@ export class AgentBody {
     x[k++] = this.near ? 1 : 0;
     x[k++] = pl.onGround ? 1 : 0;
     x[k++] = pl.inWater ? 1 : 0;
-    for (const c of this.compass) for (let j = 0; j < 4; j++) x[k++] = c[j];
-    for (let a = 0; a < NA; a++) x[k++] = this.canAct(a) ? 1 : 0;
+    for (let ci = 0; ci < 2; ci++) for (let j = 0; j < 4; j++) x[k++] = this.compass[ci][j];
+    for (let a = 0; a < NA1; a++) x[k++] = this.canAct(a) ? 1 : 0;
     x[k++] = timeFrac;
+    // ---- v2: hierro y horno ----
+    for (const id of ITEMS2) x[k++] = Math.min(this.inv.count(id), 8) / 4;
+    const f = this.fobj;
+    x[k++] = f ? 1 : 0;
+    x[k++] = f?.input ? Math.min(f.input.n, 6) / 3 : 0;
+    x[k++] = f?.output ? Math.min(f.output.n, 6) / 3 : 0;
+    x[k++] = f?.lit ? 1 : 0;
+    x[k++] = t?.id === B.IRON ? 1 : 0;
+    x[k++] = t?.id === B.FURNACE ? 1 : 0;
+    for (let ci = 2; ci < 4; ci++) for (let j = 0; j < 4; j++) x[k++] = this.compass[ci][j];
+    for (let a = NA1; a < NA; a++) x[k++] = this.canAct(a) ? 1 : 0;
     if (k !== NX) throw new Error(`NX ${k} != ${NX}`);
   }
 }
 
 /** Etapas del objetivo (para recompensas y para mostrar el progreso). */
-export const STAGES = ['tronco', 'tablones', 'palos', 'mesa', 'mesa puesta', 'pico de madera', 'roca', 'pico de piedra'] as const;
+export const STAGES = ['tronco', 'tablones', 'palos', 'mesa', 'mesa puesta', 'pico de madera', 'roca', 'pico de piedra',
+  'horno', 'horno puesto', 'mena de hierro', 'lingote de hierro', 'pico de hierro'] as const;

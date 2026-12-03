@@ -5,6 +5,7 @@ import { Player } from '../player';
 import { World } from '../world';
 import { AgentBody, GRID, NX, NA } from './core';
 import { MapInv, Env } from './env';
+import { Furnace } from '../inventory';
 
 /** Escena controlada: suelo plano de hierba sobre 2 de tierra y piedra; un tronco de 3 delante. */
 function scene() {
@@ -19,7 +20,8 @@ function scene() {
   const p = new Player();
   p.p = [0.5, 51, 0.5]; p.yaw = 0; p.pitch = 0;
   const inv = new MapInv();
-  const body = new AgentBody(w, p, inv, { breakBlock: (x, y, z) => { w.setBlock(x, y, z, 0); }, placeBlock: (x, y, z, id) => w.setBlock(x, y, z, id) });
+  const furn = new Map<string, Furnace>();
+  const body = new AgentBody(w, p, inv, { breakBlock: (x, y, z) => { w.setBlock(x, y, z, 0); }, placeBlock: (x, y, z, id) => { const ok = w.setBlock(x, y, z, id); if (ok && id === B.FURNACE) furn.set(`${x},${y},${z}`, new Furnace()); return ok; }, furnace: (x, y, z) => furn.get(`${x},${y},${z}`) ?? null });
   for (let i = 0; i < 3; i++) body.act(0);
   return { w, p, inv, body };
 }
@@ -66,6 +68,33 @@ describe('agente: acciones', () => {
     expect(inv.count(I.STONE_PICK)).toBe(1);
   });
 
+  it('horno, fundir hierro y pico de hierro', () => {
+    const { inv, body } = scene();
+    inv.add(I.STONE_PICK, 1); inv.add(B.COBBLE, 8); inv.add(B.IRON, 3); inv.add(B.PLANKS, 6); inv.add(I.STICK, 2); inv.add(B.CRAFTING_TABLE, 2);
+    body.act(8); body.act(8);                         // mirar al suelo delante
+    expect(body.canAct(18)).toBe(false);              // sin mesa cerca no hay horno
+    body.act(14);
+    expect(body.near).toBe(true);
+    body.act(18);
+    expect(inv.count(B.FURNACE)).toBe(1);
+    expect(inv.count(B.COBBLE)).toBe(0);
+    body.act(5); body.act(5); body.act(5);            // girar para tener otro sitio en el suelo
+    body.act(19);
+    expect(inv.count(B.FURNACE)).toBe(0);
+    expect(body.fobj).not.toBeNull();
+    expect(body.canAct(20)).toBe(true);
+    body.act(20);
+    expect(inv.count(B.IRON)).toBe(0);
+    expect(inv.count(B.PLANKS)).toBe(4);              // 3 x 8 s = 24 s -> 2 tablones (15 s cada uno)
+    for (let i = 0; i < 170; i++) { body.act(0); body.fobj!.tick(0.15); }
+    expect(body.canAct(21)).toBe(true);
+    body.act(21);
+    expect(inv.count(I.IRON_INGOT)).toBe(3);
+    body.act(22);
+    expect(inv.count(I.IRON_PICK)).toBe(1);
+    expect(inv.count(I.IRON_INGOT)).toBe(0);
+  });
+
   it('sube poniendo bloques bajo los pies', () => {
     const { w, p, inv, body } = scene();
     // pozo de 3 de hondo
@@ -89,7 +118,7 @@ describe('agente: acciones', () => {
     const g = new Uint8Array(GRID), x = new Float32Array(NX);
     e.observe(g, x);
     expect(x.length).toBe(NX);
-    expect(NA).toBe(18);
+    expect(NA).toBe(23);
     expect(Math.max(...g)).toBeLessThan(8);
     let total = 0;
     for (let i = 0; i < 50; i++) total += e.step(0).r;

@@ -875,8 +875,10 @@ async function startAI() {
       placeBlock: (x: number, y: number, z: number, id: number) => {
         if (!world.setBlock(x, y, z, id)) return false;
         world.facing.set(posKey(x, y, z), facingToPlayer()); sfx.play('place'); swing = 1;
+        if (id === B.FURNACE) containers.set(posKey(x, y, z), { type: 'furnace', f: new Furnace() });
         return true;
       },
+      furnace: (x: number, y: number, z: number) => { const c = containers.get(posKey(x, y, z)); return c?.type === 'furnace' ? c.f : null; },
     };
     aiParts = { pol, ainv, hooks };
     ai = new AIDriver(pol, world, player, ainv, hooks, $('ai-panel'));
@@ -936,7 +938,7 @@ function tick(dt: number) {
       if (active && ai.update(dt)) {
         const tg = ai.body.target, tool = tg ? ai.body.bestTool(tg.id) : 0;
         if (ai.last === 10) { if (swing < 0.35) swing = 1; mineFx -= 0.15; if (mineFx <= 0 && tg) { mineFx = 0.3; sfx.play('hit', 0.8); burst(tg.id, tg.x, tg.y, tg.z, 2); } }
-        if (ai.done[7] && !aiNextAt) { aiNextAt = elapsed + 5; showToast(`¡Pico de piedra conseguido en ${Math.round(ai.steps * 0.15)} s!`); }
+        if (ai.done[ai.done.length - 1] && !aiNextAt) { aiNextAt = elapsed + 5; const s = Math.round(ai.steps * 0.15); showToast(`¡Pico de hierro conseguido en ${Math.floor(s / 60)} min ${s % 60} s!`); }
         const ti = tool ? inv.slots.findIndex((s) => s?.id === tool) : -1;
         if (ti >= 0 && ti < 9) sel = ti;
       }
